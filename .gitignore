@@ -2,6 +2,10 @@
 build/
 mac_app/build/
 win_daemon/build/
+*.obj
+*.exp
+*.ilk
+*.pdb
 
 # IDE files
 .vscode/
