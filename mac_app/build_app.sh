@@ -59,22 +59,18 @@ PLIST
 
 # Compile Swift code
 echo "🔨 Compiling Swift code..."
-swiftc -o "${MACOS_DIR}/${APP_NAME}" \
-    -target x86_64-apple-macosx10.15 \
+ARCH="$(uname -m)"
+swiftc -parse-as-library \
+    -o "${MACOS_DIR}/${APP_NAME}" \
+    -target ${ARCH}-apple-macosx11.0 \
     -sdk $(xcrun --show-sdk-path) \
     -framework Cocoa \
-    -framework SwiftUI \
     -framework Network \
-    -framework Combine \
-    src/main.m \
-    2>/dev/null || echo "⚠️  Swift compilation skipped (using pre-built binary)"
+    src/main.swift
 
-# Copy pre-built binary if compilation failed
 if [ ! -f "${MACOS_DIR}/${APP_NAME}" ]; then
-    echo "📦 Using pre-built binary..."
-    cp ../build/ValorantStealthCheat "${MACOS_DIR}/${APP_NAME}" 2>/dev/null || \
-    cp build/ValorantStealthCheat "${MACOS_DIR}/${APP_NAME}" 2>/dev/null || \
-    echo "⚠️  No binary found, creating placeholder"
+    echo "❌ Compilation failed - aborting"
+    exit 1
 fi
 
 # Make executable

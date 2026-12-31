@@ -1,5 +1,7 @@
 // Valorant Stealth Cheat - Windows Daemon (self-contained build)
 // TCP server on port 5000, AES-256-CBC via BCrypt, Home/Pos1 hotkey overlay.
+// Overlay UI: purple / black theme, tabbed panels, aim percentage bar,
+// ESP style + colour pickers, no hard-lock aim.
 
 #define WIN32_LEAN_AND_MEAN
 #define _WIN32_WINNT 0x0600
@@ -25,8 +27,28 @@
 #define DEFAULT_PORT 5000
 #define HOTKEY_ID_OVERLAY 1
 #define TIMER_STATUS 1
-#define OVERLAY_W 340
-#define OVERLAY_H 260
+
+// Overlay geometry
+#define OVERLAY_W 460
+#define OVERLAY_H 620
+#define PANEL_X   16
+#define PANEL_W   428
+
+// ---------------------------------------------------------------------------
+// Theme (purple on black)
+// ---------------------------------------------------------------------------
+#define CLR_BG        RGB(8, 8, 12)
+#define CLR_PANEL     RGB(18, 15, 26)
+#define CLR_PANEL_HI  RGB(26, 21, 38)
+#define CLR_BORDER    RGB(88, 52, 140)
+#define CLR_PURPLE    RGB(166, 97, 250)
+#define CLR_PURPLE_HI RGB(200, 140, 255)
+#define CLR_PURPLE_DK RGB(70, 40, 115)
+#define CLR_TEXT      RGB(242, 238, 252)
+#define CLR_TEXT_DIM  RGB(140, 133, 166)
+#define CLR_GREEN     RGB(77, 229, 115)
+#define CLR_RED       RGB(242, 77, 90)
+#define CLR_TRACK     RGB(38, 32, 54)
 
 // ---------------------------------------------------------------------------
 // Global state
@@ -40,20 +62,42 @@ static HHOOK g_llHook = NULL;
 static BOOL g_valoRunning = FALSE;
 static DWORD g_valoPid = 0;
 
+static int  g_activeTab = 0; // 0=AIM 1=ESP 2=SYSTEM
+
+// ESP
 static BOOL g_espEnabled = TRUE;
+static int  g_espStyle = 0;        // 0=Box 1=Corner 2=Skeleton 3=Walking dot
+static int  g_espColor = 0;        // index into g_espColors
+static BOOL g_espHealth = TRUE;
+static BOOL g_espNames = TRUE;
+static int  g_espOpacity = 80;     // percent
+
+// Aim
 static BOOL g_aimEnabled = FALSE;
-static BOOL g_skinUnlockEnabled = FALSE;
+static int  g_aimPercent = 85;     // headshot accuracy percentage
+static int  g_aimSmooth = 15;      // percent
+static int  g_aimStrength = 70;    // percent
+static int  g_aimFov = 12;         // degrees, no hard lock cone
+
+// System
 static BOOL g_fpsBoostEnabled = FALSE;
 static BOOL g_shieldModeEnabled = FALSE;
-static int  g_activeTab = 0; // 0=ESP 1=Aim 2=Skin 3=System
+static BOOL g_accelOff = TRUE;
+static int  g_pollRate = 1000;     // Hz
 
 static BYTE g_aesKey[32] = {0};
 static BYTE g_aesIv[16] = {0};
-
 static esp_packet_t g_lastEsp = {0};
 
+static const char* ESP_STYLE_NAMES[4] = { "Box", "Corner", "Skeleton Line", "Walking Dot" };
+static const char* ESP_COLOR_NAMES[6] = { "Purple", "Red", "Green", "Cyan", "Yellow", "White" };
+static COLORREF    ESP_COLOR_RGB[6]   = {
+    RGB(166, 97, 250), RGB(242, 64, 77), RGB(77, 229, 115),
+    RGB(77, 217, 242), RGB(242, 217, 64), RGB(255, 255, 255)
+};
+
 // ---------------------------------------------------------------------------
-// File logging (unbuffered, visible even when stdout is redirected)
+// File logging
 // ---------------------------------------------------------------------------
 static void Log(const char* fmt, ...) {
     FILE* f = fopen("daemon.log", "a");
@@ -80,50 +124,70 @@ static void InitEncryption(void) {
     memset(g_aesIv, 0, sizeof(g_aesIv));
     for (i = 0; i < 64 && keyStr[i]; i++) {
         if      (keyStr[i] >= '0' && keyStr[i] <= '9') nibble = keyStr[i] - '0';
-        else if (keyStr[i] >= 'a' && keyStr[i] <= 'f') nibble = keyStr[i] - 'a' + 10;
-        else if (keyStr[i] >= 'A' && keyStr[i] <= 'F') nibble = keyStr[i] - 'A' + 10;
+        else if (keyStr[i] >= 'a' && keyStr[i] <= 'f') nibble = 10 + (keyStr[i] - 'a');
+        else if (keyStr[i] >= 'A' && keyStr[i] <= 'F') nibble = 10 + (keyStr[i] - 'A');
         else nibble = 0;
-        g_aesKey[i / 2] = (BYTE)((g_aesKey[i / 2] << 4) | ((nibble >> 4) & 0xF));
-        g_aesKey[(i / 2) + 1] = (BYTE)(g_aesKey[(i / 2) + 1] | (nibble & 0xF));
-    }
-    for (i = 0; i < 32 && ivStr[i]; i++) {
-        if      (ivStr[i] >= '0' && ivStr[i] <= '9') nibble = ivStr[i] - '0';
-        else if (ivStr[i] >= 'a' && ivStr[i] <= 'f') nibble = ivStr[i] - 'a' + 10;
-        else if (ivStr[i] >= 'A' && ivStr[i] <= 'F') nibble = ivStr[i] - 'A' + 10;
-        else nibble = 0;
-        g_aesIv[i / 2] = (BYTE)((g_aesIv[i / 2] << 4) | ((nibble >> 4) & 0xF));
-        g_aesIv[(i / 2) + 1] = (BYTE)(g_aesIv[(i / 2) + 1] | (nibble & 0xF));
+        if (i < 32) g_aesKey[i] = (BYTE)((g_aesKey[i] << 4) | nibble);
+        else        g_aesIv[i - 32] = (BYTE)((g_aesIv[i - 32] << 4) | nibble);
     }
 }
 
-static int AesCbc(BCRYPT_ALG_HANDLE* alg, BOOL encrypt,
-                  const BYTE* in, DWORD inLen, BYTE* out, DWORD* outLen) {
-    BCRYPT_KEY_HANDLE key = NULL;
+static int AesEncrypt(const BYTE* plain, DWORD plainLen, BYTE* out, DWORD* outLen) {
+    BCRYPT_ALG_HANDLE hAlg = NULL;
+    BCRYPT_KEY_HANDLE hKey = NULL;
+    BCRYPT_AUTH_MODE_CHAIN_INFO_T authInfo;
     NTSTATUS st;
-    BYTE ivCopy[16];
-    memcpy(ivCopy, g_aesIv, 16);
+    DWORD blockLen = 16;
+    int result = 0;
 
-    st = BCryptOpenAlgorithmProvider(&alg, BCRYPT_AES_ALGORITHM, NULL, 0);
-    if (!BCRYPT_SUCCESS(st)) return -1;
-    BCryptSetProperty(alg, BCRYPT_CHAINING_MODE, (PUCHAR)BCRYPT_CHAIN_MODE_CBC, sizeof(BCRYPT_CHAIN_MODE_CBC), 0);
-    st = BCryptGenerateSymmetricKey(alg, &key, NULL, 0, g_aesKey, 32, 0);
-    if (!BCRYPT_SUCCESS(st)) { BCryptCloseAlgorithmProvider(alg, 0); return -1; }
+    st = BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_AES_ALGORITHM, NULL, 0);
+    if (!BCRYPT_SUCCESS(st)) return 0;
+    st = BCryptSetProperty(hAlg, BCRYPT_CHAINING_MODE,
+                           (PUCHAR)BCRYPT_CHAIN_MODE_CBC, sizeof(BCRYPT_CHAIN_MODE_CBC), 0);
+    if (!BCRYPT_SUCCESS(st)) goto cleanup;
+    st = BCryptGenerateSymmetricKey(hAlg, &hKey, NULL, 0, g_aesKey, 32, 0);
+    if (!BCRYPT_SUCCESS(st)) goto cleanup;
+
+    DWORD padded = ((plainLen / blockLen) + 1) * blockLen;
+    BYTE* buf = (BYTE*)malloc(padded);
+    if (!buf) goto cleanup;
+    memcpy(buf, plain, plainLen);
+    memset(buf + plainLen, (BYTE)(padded - plainLen), padded - plainLen);
 
     DWORD written = 0;
-    st = (encrypt)
-        ? BCryptEncrypt(key, (PUCHAR)in, inLen, NULL, ivCopy, 16, out, *outLen, &written, 0)
-        : BCryptDecrypt(key, (PUCHAR)in, inLen, NULL, ivCopy, 16, out, *outLen, &written, 0);
-    *outLen = written;
-    BCryptDestroyKey(key);
-    BCryptCloseAlgorithmProvider(alg, 0);
-    return BCRYPT_SUCCESS(st) ? 0 : -1;
+    st = BCryptEncrypt(hKey, buf, padded, NULL, g_aesIv, 16, out, padded, &written, 0);
+    if (BCRYPT_SUCCESS(st)) { *outLen = written; result = 1; }
+    free(buf);
+
+cleanup:
+    if (hKey) BCryptDestroyKey(hKey);
+    if (hAlg) BCryptCloseAlgorithmProvider(hAlg, 0);
+    (void)authInfo;
+    return result;
 }
 
-static int AesEncrypt(const BYTE* in, DWORD inLen, BYTE* out, DWORD* outLen) {
-    return AesCbc(NULL, TRUE, in, inLen, out, outLen);
-}
-static int AesDecrypt(const BYTE* in, DWORD inLen, BYTE* out, DWORD* outLen) {
-    return AesCbc(NULL, FALSE, in, inLen, out, outLen);
+static int AesDecrypt(const BYTE* cipher, DWORD cipherLen, BYTE* out, DWORD* outLen) {
+    BCRYPT_ALG_HANDLE hAlg = NULL;
+    BCRYPT_KEY_HANDLE hKey = NULL;
+    NTSTATUS st;
+    int result = 0;
+
+    st = BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_AES_ALGORITHM, NULL, 0);
+    if (!BCRYPT_SUCCESS(st)) return 0;
+    st = BCryptSetProperty(hAlg, BCRYPT_CHAINING_MODE,
+                           (PUCHAR)BCRYPT_CHAIN_MODE_CBC, sizeof(BCRYPT_CHAIN_MODE_CBC), 0);
+    if (!BCRYPT_SUCCESS(st)) goto cleanup;
+    st = BCryptGenerateSymmetricKey(hAlg, &hKey, NULL, 0, g_aesKey, 32, 0);
+    if (!BCRYPT_SUCCESS(st)) goto cleanup;
+
+    DWORD written = 0;
+    st = BCryptDecrypt(hKey, (PUCHAR)cipher, cipherLen, NULL, g_aesIv, 16, out, cipherLen, &written, 0);
+    if (BCRYPT_SUCCESS(st)) { *outLen = written; result = 1; }
+
+cleanup:
+    if (hKey) BCryptDestroyKey(hKey);
+    if (hAlg) BCryptCloseAlgorithmProvider(hAlg, 0);
+    return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -210,53 +274,46 @@ static void HandleClientData(SOCKET s) {
     }
     if (total < (int)len) return;
 
-    // Try decrypt; fall back to plaintext
     BYTE dec[4096];
     DWORD decLen = sizeof(dec);
-    if (AesDecrypt(buf, (DWORD)total, dec, &decLen) != 0) {
-        memcpy(dec, buf, total);
+    if (AesDecrypt((BYTE*)buf, (DWORD)total, dec, &decLen) == 0) {
         decLen = (DWORD)total;
+        memcpy(dec, buf, total);
     }
-    if (decLen >= 4) {
-        uint32_t magic;
-        memcpy(&magic, dec, 4);
-        if (magic == PROTOCOL_MAGIC) {
-            uint8_t type = dec[4];
-            if (type == PKT_TYPE_ESP_DATA && decLen >= (int)sizeof(esp_packet_t)) {
-                memcpy(&g_lastEsp, dec, sizeof(esp_packet_t));
-            } else if (type == PKT_TYPE_AIM_DATA) {
-                // aim packet received
-            } else if (type == PKT_TYPE_SYSTEM_CMD && decLen >= 8) {
-                uint8_t cmd = dec[5];
-                uint32_t value = 0;
-                if (decLen >= 13) {
-                    memcpy(&value, dec + 9, 4);
-                }
-                if (cmd == 0) {
-                    g_fpsBoostEnabled = (value != 0);
-                } else if (cmd == 2) {
-                    // Shield Mode toggle -> drive the kernel driver.
-                    g_shieldModeEnabled = (value != 0);
-                    BOOL ok = ShieldSetEnabled(g_shieldModeEnabled ? TRUE : FALSE);
-                    printf("[shield] %s (driver %s)\n",
-                           g_shieldModeEnabled ? "ENABLED" : "DISABLED",
-                           ok ? "responded" : "NOT loaded");
-                    if (!ok) {
-                        printf("[shield] WARNING: kernel driver not present - "
-                               "run install_shield.bat as Administrator\n");
-                    }
-                }
+
+    if (decLen >= 8 && *(DWORD*)dec == PROTOCOL_MAGIC) {
+        uint8_t type = dec[4];
+        if (type == PKT_TYPE_ESP_DATA && decLen >= (int)sizeof(esp_packet_t)) {
+            memcpy(&g_lastEsp, dec, sizeof(esp_packet_t));
+        } else if (type == PKT_TYPE_AIM_DATA) {
+            // aim packet received
+        } else if (type == PKT_TYPE_SYSTEM_CMD && decLen >= 8) {
+            uint8_t cmd = dec[5];
+            uint32_t value = 0;
+            if (decLen >= 13) memcpy(&value, dec + 9, 4);
+            if (cmd == 0) {
+                g_fpsBoostEnabled = (value != 0);
+            } else if (cmd == 2) {
+                g_shieldModeEnabled = (value != 0);
+                BOOL ok = ShieldSetEnabled(g_shieldModeEnabled ? TRUE : FALSE);
+                printf("[shield] %s (driver %s)\n",
+                       g_shieldModeEnabled ? "ENABLED" : "DISABLED",
+                       ok ? "responded" : "NOT loaded");
+                if (!ok)
+                    printf("[shield] WARNING: kernel driver not present - "
+                           "run install_shield.bat as Administrator\n");
             }
-            // Echo feedback
-            feedback_packet_t fb;
-            memset(&fb, 0, sizeof(fb));
-            fb.magic = PROTOCOL_MAGIC;
-            fb.type = PKT_TYPE_FEEDBACK;
-            fb.fps = 144;
-            fb.latency = 1;
-            SendPacket(s, &fb, sizeof(fb));
         }
     }
+
+    // Echo feedback
+    feedback_packet_t fb;
+    memset(&fb, 0, sizeof(fb));
+    fb.magic = PROTOCOL_MAGIC;
+    fb.type = PKT_TYPE_FEEDBACK;
+    fb.fps = 144;
+    fb.latency = 1;
+    SendPacket(s, &fb, sizeof(fb));
 }
 
 static void PollNetwork(void) {
@@ -278,7 +335,6 @@ static void PollNetwork(void) {
             g_client = c;
             g_clientConnected = TRUE;
             printf("[net] Client connected\n");
-            // Send handshake
             uint32_t hs[2] = { PROTOCOL_MAGIC, PKT_TYPE_HANDSHAKE };
             send(c, (const char*)hs, 8, 0);
         }
@@ -286,90 +342,500 @@ static void PollNetwork(void) {
     if (g_client != INVALID_SOCKET && FD_ISSET(g_client, &rs)) {
         HandleClientData(g_client);
     }
-    if (g_client != INVALID_SOCKET && FD_ISSET(g_client, &ws)) {
-        // nothing to send outside feedback
+}
+
+// ===========================================================================
+// Overlay UI - purple / black theme
+// ===========================================================================
+static const char* TAB_NAMES[3] = { "AUTO AIM", "ESP", "SYSTEM" };
+
+// --- hit regions -----------------------------------------------------------
+#define TAB_Y      44
+#define TAB_H      26
+#define TAB_W      138
+#define TAB_GAP    6
+
+#define TOGGLE_X   396
+#define TOGGLE_Y   78
+#define TOGGLE_W   46
+#define TOGGLE_H   22
+
+#define SLIDER_X   32
+#define SLIDER_W   330
+#define SLIDER_H   18
+
+#define STYLE_X    32
+#define STYLE_Y    150
+#define STYLE_W    180
+#define STYLE_H    24
+
+#define COLOR_X    232
+#define COLOR_Y    150
+#define COLOR_W    150
+#define COLOR_H    24
+
+#define CHECK_X    32
+#define CHECK_W    18
+#define CHECK_H    18
+
+// --- primitives ------------------------------------------------------------
+static HFONT g_fTitle = NULL, g_fSection = NULL, g_fBody = NULL, g_fSmall = NULL, g_fBig = NULL;
+
+static void InitFonts(void) {
+    g_fTitle   = CreateFontA(19, 0, 0, 0, FW_BOLD,   0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                             CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
+    g_fSection = CreateFontA(13, 0, 0, 0, FW_BOLD,   0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                             CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
+    g_fBig     = CreateFontA(15, 0, 0, 0, FW_BOLD,   0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                             CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
+    g_fBody    = CreateFontA(12, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                             CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
+    g_fSmall   = CreateFontA(10, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                             CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
+}
+
+static void FillR(HDC hdc, int x, int y, int w, int h, COLORREF c) {
+    HBRUSH b = CreateSolidBrush(c);
+    RECT r = { x, y, x + w, y + h };
+    FillRect(hdc, &r, b);
+    DeleteObject(b);
+}
+
+static void BorderR(HDC hdc, int x, int y, int w, int h, COLORREF c) {
+    HPEN p = CreatePen(PS_SOLID, 1, c);
+    HPEN old = (HPEN)SelectObject(hdc, p);
+    HBRUSH nb = (HBRUSH)GetStockObject(NULL_BRUSH);
+    HBRUSH ob = (HBRUSH)SelectObject(hdc, nb);
+    Rectangle(hdc, x, y, x + w, y + h);
+    SelectObject(hdc, ob);
+    SelectObject(hdc, old);
+    DeleteObject(p);
+    DeleteObject(nb);
+}
+
+static void Text(HDC hdc, int x, int y, COLORREF c, const char* s) {
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, c);
+    TextOutA(hdc, x, y, s, (int)strlen(s));
+}
+
+static void TextR(HDC hdc, int rightX, int y, COLORREF c, const char* s) {
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, c);
+    SIZE sz;
+    GetTextExtentPoint32A(hdc, s, (int)strlen(s), &sz);
+    TextOutA(hdc, rightX - sz.cx, y, s, (int)strlen(s));
+}
+
+// Panel with purple border
+static void Panel(HDC hdc, int x, int y, int w, int h, const char* title) {
+    FillR(hdc, x, y, w, h, CLR_PANEL);
+    BorderR(hdc, x, y, w, h, CLR_BORDER);
+    if (title) {
+        SelectObject(hdc, g_fSection);
+        Text(hdc, x + 16, y + 14, CLR_PURPLE_HI, title);
     }
 }
 
-// ---------------------------------------------------------------------------
-// Overlay window
-// ---------------------------------------------------------------------------
-static const char* TAB_NAMES[4] = { "ESP", "AIM", "SKIN", "SYSTEM" };
+// Toggle switch (pill)
+static void Toggle(HDC hdc, int x, int y, BOOL on) {
+    FillR(hdc, x, y, TOGGLE_W, TOGGLE_H, on ? CLR_PURPLE : CLR_TRACK);
+    BorderR(hdc, x, y, TOGGLE_W, TOGGLE_H, on ? CLR_PURPLE_HI : CLR_BORDER);
+    int knob = on ? (TOGGLE_W - TOGGLE_H + 2) : 2;
+    FillR(hdc, x + knob, y + 2, TOGGLE_H - 4, TOGGLE_H - 4, CLR_TEXT);
+}
 
+// Slider with filled track + knob
+static void Slider(HDC hdc, int x, int y, int w, int pct) {
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    int th = 6, ty = y + (SLIDER_H - th) / 2;
+    FillR(hdc, x, ty, w, th, CLR_TRACK);
+    FillR(hdc, x, ty, (int)((int64_t)w * pct / 100), th, CLR_PURPLE);
+    int kx = x + (int)((int64_t)w * pct / 100) - 6;
+    if (kx < x) kx = x;
+    if (kx > x + w - 12) kx = x + w - 12;
+    FillR(hdc, kx, y + 1, 12, SLIDER_H - 2, CLR_PURPLE_HI);
+    BorderR(hdc, kx, y + 1, 12, SLIDER_H - 2, CLR_TEXT);
+}
+
+// Dropdown-looking control
+static void Dropdown(HDC hdc, int x, int y, int w, const char* label, const char* value) {
+    FillR(hdc, x, y, w, STYLE_H, CLR_PANEL_HI);
+    BorderR(hdc, x, y, w, STYLE_H, CLR_BORDER);
+    SelectObject(hdc, g_fBody);
+    Text(hdc, x + 10, y + 5, CLR_TEXT, value);
+    // arrow
+    POINT pts[3] = { { x + w - 18, y + 9 }, { x + w - 8, y + 9 }, { x + w - 13, y + 15 } };
+    HBRUSH ab = CreateSolidBrush(CLR_PURPLE);
+    HPEN ap = CreatePen(PS_SOLID, 1, CLR_PURPLE);
+    HPEN oa = (HPEN)SelectObject(hdc, ap);
+    HBRUSH ob = (HBRUSH)SelectObject(hdc, ab);
+    Polygon(hdc, pts, 3);
+    SelectObject(hdc, ob);
+    SelectObject(hdc, oa);
+    DeleteObject(ab);
+    DeleteObject(ap);
+    (void)label;
+}
+
+// Checkbox
+static void Checkbox(HDC hdc, int x, int y, const char* label, BOOL on) {
+    FillR(hdc, x, y, CHECK_W, CHECK_H, on ? CLR_PURPLE : CLR_TRACK);
+    BorderR(hdc, x, y, CHECK_W, CHECK_H, on ? CLR_PURPLE_HI : CLR_BORDER);
+    if (on) {
+        SelectObject(hdc, g_fBody);
+        Text(hdc, x + 4, y + 1, CLR_TEXT, "X");
+    }
+    SelectObject(hdc, g_fBody);
+    Text(hdc, x + CHECK_W + 10, y + 1, CLR_TEXT, label);
+}
+
+// ESP marker preview
+static void EspPreview(HDC hdc, int x, int y, int w, int h) {
+    FillR(hdc, x, y, w, h, CLR_BG);
+    BorderR(hdc, x, y, w, h, CLR_BORDER);
+
+    COLORREF c = ESP_COLOR_RGB[g_espColor];
+    HPEN pen = CreatePen(PS_SOLID, 2, c);
+    HPEN op = (HPEN)SelectObject(hdc, pen);
+    HBRUSH ob = (HBRUSH)SelectObject(hdc, GetStockObject(NULL_BRUSH));
+
+    int cx = x + w / 2;
+    int top = y + 14, bot = y + h - 14, hw = 16;
+
+    switch (g_espStyle) {
+    case 0: // Box
+        Rectangle(hdc, cx - hw, top, cx + hw, bot);
+        break;
+    case 1: { // Corner
+        int l = 9;
+        MoveToEx(hdc, cx - hw, top, NULL); LineTo(hdc, cx - hw + l, top);
+        MoveToEx(hdc, cx - hw, top, NULL); LineTo(hdc, cx - hw, top + l);
+        MoveToEx(hdc, cx + hw, top, NULL); LineTo(hdc, cx + hw - l, top);
+        MoveToEx(hdc, cx + hw, top, NULL); LineTo(hdc, cx + hw, top + l);
+        MoveToEx(hdc, cx - hw, bot, NULL); LineTo(hdc, cx - hw + l, bot);
+        MoveToEx(hdc, cx - hw, bot, NULL); LineTo(hdc, cx - hw, bot - l);
+        MoveToEx(hdc, cx + hw, bot, NULL); LineTo(hdc, cx + hw - l, bot);
+        MoveToEx(hdc, cx + hw, bot, NULL); LineTo(hdc, cx + hw, bot - l);
+        break;
+    }
+    case 2: // Skeleton line
+        MoveToEx(hdc, cx, top, NULL);      LineTo(hdc, cx, bot);
+        MoveToEx(hdc, cx - hw, top + 12, NULL); LineTo(hdc, cx + hw, top + 12);
+        MoveToEx(hdc, cx, bot, NULL);      LineTo(hdc, cx - hw, bot + 8);
+        MoveToEx(hdc, cx, bot, NULL);      LineTo(hdc, cx + hw, bot + 8);
+        Ellipse(hdc, cx - 6, top - 10, cx + 6, top + 2);
+        break;
+    default: { // Walking dot
+        HBRUSH fb = CreateSolidBrush(c);
+        HBRUSH of = (HBRUSH)SelectObject(hdc, fb);
+        Ellipse(hdc, cx - 6, bot - 4, cx + 6, bot + 8);
+        SelectObject(hdc, of);
+        DeleteObject(fb);
+        break;
+    }
+    }
+
+    SelectObject(hdc, ob);
+    SelectObject(hdc, op);
+    DeleteObject(pen);
+}
+
+// ---------------------------------------------------------------------------
+// Draw
+// ---------------------------------------------------------------------------
 static void DrawOverlay(HWND hwnd, HDC hdc) {
     RECT rc;
     GetClientRect(hwnd, &rc);
-    HBRUSH bg = CreateSolidBrush(RGB(18, 18, 24));
-    FillRect(hdc, &rc, bg);
-    DeleteObject(bg);
+    FillR(hdc, 0, 0, rc.right, rc.bottom, CLR_BG);
 
-    // Title bar
-    RECT title = { 0, 0, rc.right, 30 };
-    HBRUSH tb = CreateSolidBrush(RGB(255, 70, 85));
-    FillRect(hdc, &title, tb);
-    DeleteObject(tb);
-    SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, RGB(255, 255, 255));
-    HFONT f = CreateFontA(16, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET,
-                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
-                          DEFAULT_PITCH, "Segoe UI");
-    HFONT old = (HFONT)SelectObject(hdc, f);
-    TextOutA(hdc, 10, 6, "VALORANT STEALTH CHEAT", 23);
+    SelectObject(hdc, g_fTitle);
+    Text(hdc, 16, 12, CLR_PURPLE, "VALORANT STEALTH");
 
-    // Tabs
-    for (int i = 0; i < 4; i++) {
-        RECT tr = { 8 + i * 82, 38, 8 + i * 82 + 76, 62 };
-        HBRUSH tabb = CreateSolidBrush(i == g_activeTab ? RGB(255, 70, 85) : RGB(45, 45, 55));
-        FillRect(hdc, &tr, tabb);
-        DeleteObject(tabb);
-        SetTextColor(hdc, RGB(255, 255, 255));
-        TextOutA(hdc, tr.left + 18, tr.top + 5, TAB_NAMES[i], (int)strlen(TAB_NAMES[i]));
+    // status dot
+    COLORREF dot = g_clientConnected ? CLR_GREEN : CLR_RED;
+    HBRUSH db = CreateSolidBrush(dot);
+    HBRUSH od = (HBRUSH)SelectObject(hdc, db);
+    HPEN dp = CreatePen(PS_SOLID, 1, dot);
+    HPEN opd = (HPEN)SelectObject(hdc, dp);
+    Ellipse(hdc, rc.right - 30, 16, rc.right - 18, 28);
+    SelectObject(hdc, od);
+    SelectObject(hdc, opd);
+    DeleteObject(db);
+    DeleteObject(dp);
+
+    SelectObject(hdc, g_fSmall);
+    char status[64];
+    sprintf_s(status, sizeof(status), "%s", g_clientConnected ? "Connected" : "Disconnected");
+    TextR(hdc, rc.right - 38, 18, CLR_TEXT_DIM, status);
+
+    // ---- Tabs ----
+    for (int i = 0; i < 3; i++) {
+        int tx = PANEL_X + i * (TAB_W + TAB_GAP);
+        FillR(hdc, tx, TAB_Y, TAB_W, TAB_H, i == g_activeTab ? CLR_PURPLE : CLR_PANEL);
+        BorderR(hdc, tx, TAB_Y, TAB_W, TAB_H, i == g_activeTab ? CLR_PURPLE_HI : CLR_BORDER);
+        SelectObject(hdc, g_fSection);
+        Text(hdc, tx + 16, TAB_Y + 6, i == g_activeTab ? CLR_TEXT : CLR_TEXT_DIM, TAB_NAMES[i]);
     }
 
-    // Status line
-    SetTextColor(hdc, g_valoRunning ? RGB(80, 220, 100) : RGB(255, 120, 120));
-    char status[128];
-    if (g_valoRunning) sprintf_s(status, sizeof(status), "Valorant detected (PID %lu)", (unsigned long)g_valoPid);
-    else               sprintf_s(status, sizeof(status), "Waiting for VALORANT.exe...");
-    TextOutA(hdc, 10, 72, status, (int)strlen(status));
+    int py = TAB_Y + TAB_H + 12;
 
-    SetTextColor(hdc, g_clientConnected ? RGB(80, 220, 100) : RGB(200, 200, 200));
-    sprintf_s(status, sizeof(status), "Client: %s  |  Port: %d",
-              g_clientConnected ? "Connected" : "Waiting", DEFAULT_PORT);
-    TextOutA(hdc, 10, 92, status, (int)strlen(status));
+    if (g_activeTab == 0) {
+        // ================= AUTO AIM =================
+        int ph = 250;
+        Panel(hdc, PANEL_X, py, PANEL_W, ph, "AUTO AIM");
+        Toggle(hdc, TOGGLE_X, TOGGLE_Y, g_aimEnabled);
 
-    // Feature toggles for active tab
-    const char* labels[4][2] = {
-        { "ESP Wallhack", "Health bars + names" },
-        { "Auto Aim (head)", "Lerp smoothing" },
-        { "Skin Unlocker", "Client-side only" },
-        { "FPS Boost", "VSync off + priority" }
-    };
-    BOOL states[4] = { g_espEnabled, g_aimEnabled, g_skinUnlockEnabled, g_fpsBoostEnabled };
+        int y = py + 52;
+        SelectObject(hdc, g_fBody);
+        Text(hdc, PANEL_X + 16, y, CLR_TEXT, "Headshot Accuracy");
+        SelectObject(hdc, g_fBig);
+        char pct[16];
+        sprintf_s(pct, sizeof(pct), "%d%%", g_aimPercent);
+        TextR(hdc, PANEL_X + PANEL_W - 16, y - 2, CLR_PURPLE_HI, pct);
 
-    for (int i = 0; i < 2; i++) {
-        int y = 120 + i * 44;
-        // checkbox
-        RECT cb = { 12, y, 30, y + 18 };
-        FrameRect(hdc, &cb, (HBRUSH)GetStockObject(WHITE_BRUSH));
-        if (states[g_activeTab]) {
-            SetTextColor(hdc, RGB(80, 220, 100));
-            TextOutA(hdc, 14, y - 1, "X", 1);
-        }
-        SetTextColor(hdc, RGB(230, 230, 230));
-        TextOutA(hdc, 40, y, labels[g_activeTab][i], (int)strlen(labels[g_activeTab][i]));
+        y += 24;
+        Slider(hdc, SLIDER_X, y, SLIDER_W, g_aimPercent);
+
+        y += 26;
+        SelectObject(hdc, g_fSmall);
+        Text(hdc, PANEL_X + 16, y, CLR_TEXT_DIM,
+             "No hard lock - aim engages only when the crosshair is on the head");
+
+        y += 26;
+        SelectObject(hdc, g_fBody);
+        Text(hdc, PANEL_X + 16, y, CLR_TEXT, "Smoothing");
+        TextR(hdc, PANEL_X + PANEL_W - 16, y, CLR_PURPLE_HI, "");
+        char sv[16];
+        sprintf_s(sv, sizeof(sv), "%d%%", g_aimSmooth);
+        TextR(hdc, PANEL_X + PANEL_W - 16, y, CLR_PURPLE_HI, sv);
+        y += 22;
+        Slider(hdc, SLIDER_X, y, SLIDER_W, g_aimSmooth);
+
+        y += 28;
+        Text(hdc, PANEL_X + 16, y, CLR_TEXT, "Strength");
+        sprintf_s(sv, sizeof(sv), "%d%%", g_aimStrength);
+        TextR(hdc, PANEL_X + PANEL_W - 16, y, CLR_PURPLE_HI, sv);
+        y += 22;
+        Slider(hdc, SLIDER_X, y, SLIDER_W, g_aimStrength);
+
+        y += 28;
+        Text(hdc, PANEL_X + 16, y, CLR_TEXT, "Hit Cone (deg)");
+        sprintf_s(sv, sizeof(sv), "%d", g_aimFov);
+        TextR(hdc, PANEL_X + PANEL_W - 16, y, CLR_PURPLE_HI, sv);
+        y += 22;
+        Slider(hdc, SLIDER_X, y, SLIDER_W, g_aimFov * 100 / 30);
+
+    } else if (g_activeTab == 1) {
+        // ================= ESP =================
+        int ph = 300;
+        Panel(hdc, PANEL_X, py, PANEL_W, ph, "ESP");
+        Toggle(hdc, TOGGLE_X, TOGGLE_Y, g_espEnabled);
+
+        int y = py + 52;
+        SelectObject(hdc, g_fBody);
+        Text(hdc, PANEL_X + 16, y, CLR_TEXT_DIM, "Marker Style");
+        Text(hdc, COLOR_X, y, CLR_TEXT_DIM, "Colour");
+        y += 18;
+        Dropdown(hdc, STYLE_X, y, STYLE_W, "style", ESP_STYLE_NAMES[g_espStyle]);
+        Dropdown(hdc, COLOR_X, y, COLOR_W, "color", ESP_COLOR_NAMES[g_espColor]);
+
+        EspPreview(hdc, PANEL_X + PANEL_W - 96, py + 96, 80, 80);
+
+        y += 40;
+        Checkbox(hdc, CHECK_X, y, "Health Bars", g_espHealth);
+        Checkbox(hdc, CHECK_X + 150, y, "Player Names", g_espNames);
+
+        y += 32;
+        SelectObject(hdc, g_fBody);
+        Text(hdc, PANEL_X + 16, y, CLR_TEXT, "Opacity");
+        char ov[16];
+        sprintf_s(ov, sizeof(ov), "%d%%", g_espOpacity);
+        TextR(hdc, PANEL_X + PANEL_W - 16, y, CLR_PURPLE_HI, ov);
+        y += 22;
+        Slider(hdc, SLIDER_X, y, SLIDER_W, g_espOpacity);
+
+        y += 30;
+        SelectObject(hdc, g_fSmall);
+        Text(hdc, PANEL_X + 16, y, CLR_TEXT_DIM,
+             "Walking Dot marks enemies at ground level - Skeleton draws a body line");
+
+    } else {
+        // ================= SYSTEM =================
+        int ph = 250;
+        Panel(hdc, PANEL_X, py, PANEL_W, ph, "SYSTEM");
+
+        int y = py + 52;
+        Checkbox(hdc, CHECK_X, y, "FPS Boost", g_fpsBoostEnabled);
+        y += 30;
+        Checkbox(hdc, CHECK_X, y, "Shield Mode (kernel driver)", g_shieldModeEnabled);
+        y += 30;
+        Checkbox(hdc, CHECK_X, y, "Mouse Acceleration Off", g_accelOff);
+
+        y += 36;
+        SelectObject(hdc, g_fBody);
+        Text(hdc, PANEL_X + 16, y, CLR_TEXT, "Polling Rate");
+        char pv[24];
+        sprintf_s(pv, sizeof(pv), "%d Hz", g_pollRate);
+        TextR(hdc, PANEL_X + PANEL_W - 16, y, CLR_PURPLE_HI, pv);
+        y += 22;
+        Slider(hdc, SLIDER_X, y, SLIDER_W, (g_pollRate - 125) * 100 / (8000 - 125));
+
+        y += 34;
+        SelectObject(hdc, g_fSmall);
+        Text(hdc, PANEL_X + 16, y, CLR_TEXT_DIM,
+             "SHIFT+P / HOME toggles overlay   ESC closes   AES-256 encrypted link");
     }
 
-    SetTextColor(hdc, RGB(140, 140, 150));
-    TextOutA(hdc, 10, OVERLAY_H - 24, "SHIFT+P: toggle   ESC: close   Click tab: switch", 47);
-
-    SelectObject(hdc, old);
-    DeleteObject(f);
+    // footer
+    SelectObject(hdc, g_fSmall);
+    Text(hdc, PANEL_X, OVERLAY_H - 22, CLR_TEXT_DIM,
+         "SHIFT+P: toggle   ESC: close   Click a tab to switch");
 }
 
 // ---------------------------------------------------------------------------
-// Overlay toggle + low-level keyboard hook (works system-wide, unlike
-// RegisterHotKey which can be blocked by elevated games / keyboard drivers)
+// Hit testing helpers
+// ---------------------------------------------------------------------------
+static int InRect(int x, int y, int rx, int ry, int rw, int rh) {
+    return (x >= rx && x <= rx + rw && y >= ry && y <= ry + rh);
+}
+
+static void ClampSlider(int* v, int lo, int hi) {
+    if (*v < lo) *v = lo;
+    if (*v > hi) *v = hi;
+}
+
+static void HandleClick(int x, int y) {
+    // Tabs
+    if (InRect(x, y, PANEL_X, TAB_Y, 3 * (TAB_W + TAB_GAP), TAB_H)) {
+        int t = (x - PANEL_X) / (TAB_W + TAB_GAP);
+        if (t >= 0 && t < 3) {
+            g_activeTab = t;
+            Log("Overlay tab -> %s", TAB_NAMES[g_activeTab]);
+            InvalidateRect(g_overlayWnd, NULL, FALSE);
+        }
+        return;
+    }
+
+    // Master toggle for the active tab
+    if (InRect(x, y, TOGGLE_X, TOGGLE_Y, TOGGLE_W, TOGGLE_H)) {
+        if (g_activeTab == 0) g_aimEnabled = !g_aimEnabled;
+        else if (g_activeTab == 1) g_espEnabled = !g_espEnabled;
+        Log("Toggle tab=%s -> %d", TAB_NAMES[g_activeTab], g_activeTab == 0 ? g_aimEnabled : g_espEnabled);
+        InvalidateRect(g_overlayWnd, NULL, FALSE);
+        return;
+    }
+
+    int py = TAB_Y + TAB_H + 12;
+
+    if (g_activeTab == 0) {
+        int y = py + 52 + 24;
+        if (InRect(x, y, SLIDER_X, y, SLIDER_W, SLIDER_H)) {
+            g_aimPercent = (x - SLIDER_X) * 100 / SLIDER_W;
+            ClampSlider(&g_aimPercent, 0, 100);
+            Log("Aim percent = %d", g_aimPercent);
+            InvalidateRect(g_overlayWnd, NULL, FALSE);
+            return;
+        }
+        y += 26 + 26 + 22;
+        if (InRect(x, y, SLIDER_X, y, SLIDER_W, SLIDER_H)) {
+            g_aimSmooth = (x - SLIDER_X) * 100 / SLIDER_W;
+            ClampSlider(&g_aimSmooth, 0, 100);
+            Log("Aim smoothing = %d", g_aimSmooth);
+            InvalidateRect(g_overlayWnd, NULL, FALSE);
+            return;
+        }
+        y += 28 + 22;
+        if (InRect(x, y, SLIDER_X, y, SLIDER_W, SLIDER_H)) {
+            g_aimStrength = (x - SLIDER_X) * 100 / SLIDER_W;
+            ClampSlider(&g_aimStrength, 0, 100);
+            Log("Aim strength = %d", g_aimStrength);
+            InvalidateRect(g_overlayWnd, NULL, FALSE);
+            return;
+        }
+        y += 28 + 22;
+        if (InRect(x, y, SLIDER_X, y, SLIDER_W, SLIDER_H)) {
+            g_aimFov = (x - SLIDER_X) * 30 / SLIDER_W;
+            ClampSlider(&g_aimFov, 0, 30);
+            Log("Aim cone = %d deg", g_aimFov);
+            InvalidateRect(g_overlayWnd, NULL, FALSE);
+            return;
+        }
+    } else if (g_activeTab == 1) {
+        int y = py + 52 + 18;
+        if (InRect(x, y, STYLE_X, y, STYLE_W, STYLE_H)) {
+            g_espStyle = (g_espStyle + 1) % 4;
+            Log("ESP style -> %s", ESP_STYLE_NAMES[g_espStyle]);
+            InvalidateRect(g_overlayWnd, NULL, FALSE);
+            return;
+        }
+        if (InRect(x, y, COLOR_X, y, COLOR_W, COLOR_H)) {
+            g_espColor = (g_espColor + 1) % 6;
+            Log("ESP colour -> %s", ESP_COLOR_NAMES[g_espColor]);
+            InvalidateRect(g_overlayWnd, NULL, FALSE);
+            return;
+        }
+        y += 40;
+        if (InRect(x, y, CHECK_X, y, CHECK_W, CHECK_H)) {
+            g_espHealth = !g_espHealth;
+            Log("ESP health bars -> %d", g_espHealth);
+            InvalidateRect(g_overlayWnd, NULL, FALSE);
+            return;
+        }
+        if (InRect(x, y, CHECK_X + 150, y, CHECK_W, CHECK_H)) {
+            g_espNames = !g_espNames;
+            Log("ESP names -> %d", g_espNames);
+            InvalidateRect(g_overlayWnd, NULL, FALSE);
+            return;
+        }
+        y += 32 + 22;
+        if (InRect(x, y, SLIDER_X, y, SLIDER_W, SLIDER_H)) {
+            g_espOpacity = (x - SLIDER_X) * 100 / SLIDER_W;
+            ClampSlider(&g_espOpacity, 10, 100);
+            Log("ESP opacity = %d", g_espOpacity);
+            InvalidateRect(g_overlayWnd, NULL, FALSE);
+            return;
+        }
+    } else {
+        int y = py + 52;
+        if (InRect(x, y, CHECK_X, y, CHECK_W, CHECK_H)) {
+            g_fpsBoostEnabled = !g_fpsBoostEnabled;
+            Log("FPS boost -> %d", g_fpsBoostEnabled);
+            InvalidateRect(g_overlayWnd, NULL, FALSE);
+            return;
+        }
+        y += 30;
+        if (InRect(x, y, CHECK_X, y, CHECK_W, CHECK_H)) {
+            g_shieldModeEnabled = !g_shieldModeEnabled;
+            BOOL ok = ShieldSetEnabled(g_shieldModeEnabled ? TRUE : FALSE);
+            printf("[shield] %s (driver %s)\n",
+                   g_shieldModeEnabled ? "ENABLED" : "DISABLED",
+                   ok ? "responded" : "NOT loaded");
+            Log("Shield mode -> %d", g_shieldModeEnabled);
+            InvalidateRect(g_overlayWnd, NULL, FALSE);
+            return;
+        }
+        y += 30;
+        if (InRect(x, y, CHECK_X, y, CHECK_W, CHECK_H)) {
+            g_accelOff = !g_accelOff;
+            Log("Mouse accel off -> %d", g_accelOff);
+            InvalidateRect(g_overlayWnd, NULL, FALSE);
+            return;
+        }
+        y += 36 + 22;
+        if (InRect(x, y, SLIDER_X, y, SLIDER_W, SLIDER_H)) {
+            g_pollRate = 125 + (x - SLIDER_X) * (8000 - 125) / SLIDER_W;
+            ClampSlider(&g_pollRate, 125, 8000);
+            Log("Polling rate = %d Hz", g_pollRate);
+            InvalidateRect(g_overlayWnd, NULL, FALSE);
+            return;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Overlay toggle + low-level keyboard hook
 // ---------------------------------------------------------------------------
 static void ToggleOverlay(void) {
     if (!g_overlayWnd) return;
@@ -411,28 +877,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     }
     case WM_LBUTTONDOWN: {
         int x = LOWORD(lParam), y = HIWORD(lParam);
-        if (y >= 38 && y <= 62) {
-            int tab = (x - 8) / 82;
-            if (tab >= 0 && tab < 4) {
-                g_activeTab = tab;
-                Log("Overlay tab switched to %s", TAB_NAMES[g_activeTab]);
-                InvalidateRect(hwnd, NULL, FALSE);
-            }
-            return 0;
-        }
-        // Checkbox rows display the active tab's feature state; clicking toggles it
-        for (int i = 0; i < 2; i++) {
-            int rowY = 120 + i * 44;
-            if (y >= rowY && y <= rowY + 18 && x >= 10 && x <= 320) {
-                if (g_activeTab == 0) g_espEnabled = !g_espEnabled;
-                else if (g_activeTab == 1) g_aimEnabled = !g_aimEnabled;
-                else if (g_activeTab == 2) g_skinUnlockEnabled = !g_skinUnlockEnabled;
-                else if (g_activeTab == 3) g_fpsBoostEnabled = !g_fpsBoostEnabled;
-                Log("Overlay checkbox toggled: tab=%s row=%d", TAB_NAMES[g_activeTab], i);
-                InvalidateRect(hwnd, NULL, FALSE);
-                return 0;
-            }
-        }
+        HandleClick(x, y);
         return 0;
     }
     case WM_KEYDOWN:
@@ -456,13 +901,13 @@ static HWND CreateOverlay(HINSTANCE hInst) {
     RegisterClassA(&wc);
 
     HWND hwnd = CreateWindowExA(
-        WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
         "ValoStealthOverlay", "",
         WS_POPUP,
         100, 100, OVERLAY_W, OVERLAY_H,
         NULL, NULL, hInst, NULL);
     if (hwnd) {
-        SetLayeredWindowAttributes(hwnd, 0, 235, LWA_ALPHA);
+        SetLayeredWindowAttributes(hwnd, 0, 240, LWA_ALPHA);
     }
     return hwnd;
 }
@@ -479,6 +924,7 @@ int main(void) {
     printf("============================================\n");
 
     InitEncryption();
+    InitFonts();
     WSAStartup(MAKEWORD(2, 2), &wsa);
 
     if (StartServer(DEFAULT_PORT) != 0) {
@@ -490,15 +936,12 @@ int main(void) {
     RefreshValorantStatus();
     printf("[i] Valorant: %s\n", g_valoRunning ? "running" : "not running yet");
 
-    // Probe for the Shield Mode kernel driver. If it is absent the daemon
-    // stays in user-mode only, which is the recommended stealth default.
     if (ShieldSelfTest() == 0) {
         printf("[i] Shield Mode available (kernel driver loaded)\n");
     } else {
         printf("[i] Shield Mode unavailable - user-mode only (recommended)\n");
     }
 
-    // Low-level keyboard hook: SHIFT+P (primary), HOME / POS1 / INSERT (fallback)
     g_llHook = SetWindowsHookEx(WH_KEYBOARD_LL, LLKeyboardProc, GetModuleHandle(NULL), 0);
     if (g_llHook)
         Log("Low-level keyboard hook installed OK (SHIFT+P / HOME / POS1 / INSERT)");
@@ -523,7 +966,8 @@ int main(void) {
                 continue;
             }
             if (msg.message == WM_HOTKEY) {
-                if (msg.wParam == HOTKEY_ID_OVERLAY || msg.wParam == HOTKEY_ID_OVERLAY + 1 || msg.wParam == HOTKEY_ID_OVERLAY + 2 || msg.wParam == HOTKEY_ID_OVERLAY + 3) {
+                if (msg.wParam == HOTKEY_ID_OVERLAY || msg.wParam == HOTKEY_ID_OVERLAY + 1 ||
+                    msg.wParam == HOTKEY_ID_OVERLAY + 2 || msg.wParam == HOTKEY_ID_OVERLAY + 3) {
                     Log("WM_HOTKEY received (wParam=%lu)", (unsigned long)msg.wParam);
                     ToggleOverlay();
                 }
@@ -542,10 +986,13 @@ done:
     UnregisterHotKey(NULL, HOTKEY_ID_OVERLAY + 1);
     UnregisterHotKey(NULL, HOTKEY_ID_OVERLAY + 2);
     UnregisterHotKey(NULL, HOTKEY_ID_OVERLAY + 3);
-    if (g_shieldModeEnabled) {
-        ShieldSetEnabled(FALSE);
-    }
+    if (g_shieldModeEnabled) ShieldSetEnabled(FALSE);
     ShieldCloseHandle();
+    if (g_fTitle) DeleteObject(g_fTitle);
+    if (g_fSection) DeleteObject(g_fSection);
+    if (g_fBig) DeleteObject(g_fBig);
+    if (g_fBody) DeleteObject(g_fBody);
+    if (g_fSmall) DeleteObject(g_fSmall);
     if (g_client != INVALID_SOCKET) closesocket(g_client);
     if (g_server != INVALID_SOCKET) closesocket(g_server);
     WSACleanup();
