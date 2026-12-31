@@ -12,7 +12,7 @@ if exist "run_windows.bat" (
 )
 
 REM Build if needed
-if not exist "win_daemon\build\ValorantDaemon.exe" (
+if not exist "win_daemon\build\svchost.exe" (
     echo Building Windows Daemon...
     cd win_daemon
     make build
@@ -26,7 +26,7 @@ echo ============================================
 echo.
 
 REM Launch daemon with absolute path
-start "" "win_daemon\build\ValorantDaemon.exe"
+start "" "win_daemon\build\svchost.exe"
 
 echo.
 echo ============================================
