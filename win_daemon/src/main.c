@@ -915,7 +915,7 @@ static HWND CreateOverlay(HINSTANCE hInst) {
     RegisterClassA(&wc);
 
     HWND hwnd = CreateWindowExA(
-        WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
+        WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         "ValoStealthOverlay", "",
         WS_POPUP,
         100, 100, OVERLAY_W, OVERLAY_H,
