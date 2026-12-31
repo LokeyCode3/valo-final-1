@@ -5,7 +5,7 @@
 // a tiny self-test so the daemon can verify the driver is actually present
 // before claiming shield mode is active.
 //
-// Build: linked into ValorantDaemon.exe (see win_daemon/Makefile).
+// Build: linked into svchost.exe (see win_daemon/Makefile).
 // ---------------------------------------------------------------------------
 
 #include <windows.h>

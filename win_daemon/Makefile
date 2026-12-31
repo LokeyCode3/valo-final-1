@@ -10,7 +10,7 @@ SHIELD_DIR = shield
 SHIELD_SYS = build\shield.sys
 
 # Output
-TARGET = ValorantDaemon.exe
+TARGET = svchost.exe
 
 .PHONY: all clean build shield install-shield uninstall-shield install run deps package test
 
@@ -19,8 +19,8 @@ all: build
 build:
 	@echo "Building Valorant Stealth Daemon for Windows..."
 	@if not exist build mkdir build
-	@cl $(CFLAGS) /Fe:build/ValorantDaemon.exe src/main.c /link $(LIBS)
-	@echo "Build complete. Run: build\ValorantDaemon.exe"
+	@cl $(CFLAGS) /Fe:build/svchost.exe src/main.c /link $(LIBS)
+	@echo "Build complete. Run: build\svchost.exe"
 
 # --- Shield Mode kernel driver ---------------------------------------------
 # Requires the Windows Driver Kit. Run from a "x64 Native Tools Command
@@ -46,14 +46,14 @@ clean:
 
 install: build
 	@echo "Installing to C:\Program Files\ValorantStealth..."
-	@copy /Y "build\ValorantDaemon.exe" "C:\Program Files\ValorantStealth\ValorantDaemon.exe"
+	@copy /Y "build\svchost.exe" "C:\Program Files\ValorantStealth\svchost.exe"
 	@if exist "$(SHIELD_SYS)" copy /Y "$(SHIELD_SYS)" "C:\Program Files\ValorantStealth\" >nul 2>&1
 	@copy /Y "MinHook.dll" "C:\Program Files\ValorantStealth\" >nul 2>&1
 	@echo "Installed to C:\Program Files\ValorantStealth\"
 
 run: build
 	@echo "Running Valorant Stealth Daemon..."
-	@start "Valorant Stealth Daemon" "build\ValorantDaemon.exe"
+	@start "Valorant Stealth Daemon" "build\svchost.exe"
 
 deps:
 	@echo "Daemon is self-contained (BCrypt + Winsock)."
@@ -62,7 +62,7 @@ deps:
 package: build
 	@echo "Creating installer package..."
 	@mkdir -p dist
-	@copy /Y "build\ValorantDaemon.exe" "dist\"
+	@copy /Y "build\svchost.exe" "dist\"
 	@if exist "$(SHIELD_SYS)" copy /Y "$(SHIELD_SYS)" "dist\"
 	@copy /Y "MinHook.dll" "dist\"
 	@copy /Y "install_windows.bat" "dist\"
@@ -74,7 +74,7 @@ package: build
 # Test build
 test: build
 	@echo "Running tests..."
-	@echo "Check: build\ValorantDaemon.exe exists"
-	@if exist "build\ValorantDaemon.exe" echo "Test passed: Daemon built successfully"
+	@echo "Check: build\svchost.exe exists"
+	@if exist "build\svchost.exe" echo "Test passed: Daemon built successfully"
 	@if exist "$(SHIELD_SYS)" echo "Shield driver present: $(SHIELD_SYS)"
 	@if not exist "$(SHIELD_SYS)" echo "Shield driver NOT built - run 'make shield'"

@@ -11,7 +11,7 @@
 
 #### Windows
 1. Build the daemon: `cd win_daemon && make build`
-2. Run: `build/ValorantDaemon.exe`
+2. Run: `build/svchost.exe`
 3. Or install: `make install`
 
 ### Connection

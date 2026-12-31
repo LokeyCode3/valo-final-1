@@ -56,7 +56,7 @@ echo   sc create ValorantShield type= kernel binPath= "%CD%\build\shield.sys"
 echo   sc start ValorantShield
 echo.
 echo To verify:
-echo   build\ValorantDaemon.exe --shield-selftest
+echo   build\svchost.exe --shield-selftest
 echo.
 
 endlocal

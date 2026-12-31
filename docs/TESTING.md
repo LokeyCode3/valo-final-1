@@ -93,7 +93,7 @@ assert(currentPos > 0.0f);
    ```bash
    cd win_daemon
    make build
-   build/ValorantDaemon.exe
+   build/svchost.exe
    ```
 
 2. **Start Mac App**:
@@ -136,7 +136,7 @@ assert(currentPos > 0.0f);
 
 2. **Check Process Alias**:
    - Verify daemon appears as `svchost.exe`
-   - Not `ValorantDaemon.exe`
+   - Not `svchost.exe`
 
 3. **Check Encryption**:
    - Verify no unencrypted traffic
@@ -206,7 +206,7 @@ if (memoryReads % 1000 == 0) {
 ```bash
 # Run for 30 minutes
 cd win_daemon
-build/ValorantDaemon.exe
+build/svchost.exe
 
 # Monitor for:
 # - FPS drops

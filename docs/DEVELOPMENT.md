@@ -75,7 +75,7 @@ make build
 
 **Run**:
 ```bash
-build/ValorantDaemon.exe
+build/svchost.exe
 ```
 
 ## Communication Protocol
@@ -322,7 +322,7 @@ make test
 ```bash
 # Start Windows daemon
 cd win_daemon
-build/ValorantDaemon.exe
+build/svchost.exe
 
 # Start Mac app
 cd mac_app

@@ -62,7 +62,7 @@ make build
 ```bash
 cd win_daemon
 make build
-build/ValorantDaemon.exe
+build/svchost.exe
 ```
 
 ### Connect
