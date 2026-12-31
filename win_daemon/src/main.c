@@ -11,6 +11,7 @@
 #include <ws2tcpip.h>
 #include <bcrypt.h>
 #include <tlhelp32.h>
+#include <stdarg.h>
 
 #include "../../shared/protocol.h"
 
@@ -46,6 +47,23 @@ static BYTE g_aesKey[32] = {0};
 static BYTE g_aesIv[16] = {0};
 
 static esp_packet_t g_lastEsp = {0};
+
+// ---------------------------------------------------------------------------
+// File logging (unbuffered, visible even when stdout is redirected)
+// ---------------------------------------------------------------------------
+static void Log(const char* fmt, ...) {
+    FILE* f = fopen("daemon.log", "a");
+    if (!f) return;
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    fprintf(f, "[%02d:%02d:%02d] ", st.wHour, st.wMinute, st.wSecond);
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fprintf(f, "\n");
+    fclose(f);
+}
 
 // ---------------------------------------------------------------------------
 // AES-256-CBC via BCrypt
@@ -405,13 +423,21 @@ int main(void) {
 
     // Hotkeys: Shift+P (primary), Home, Pos1 (PageUp) and Insert as fallback
     if (!RegisterHotKey(NULL, HOTKEY_ID_OVERLAY + 3, MOD_SHIFT, 'P'))
-        printf("[!] Hotkey SHIFT+P registration failed\n");
+        Log("Hotkey SHIFT+P registration FAILED (already taken by another app?)");
+    else
+        Log("Hotkey SHIFT+P registered OK");
     if (!RegisterHotKey(NULL, HOTKEY_ID_OVERLAY, 0, VK_HOME))
-        printf("[!] Hotkey HOME registration failed\n");
+        Log("Hotkey HOME registration FAILED");
+    else
+        Log("Hotkey HOME registered OK");
     if (!RegisterHotKey(NULL, HOTKEY_ID_OVERLAY + 1, 0, VK_PRIOR))
-        printf("[!] Hotkey POS1 registration failed\n");
+        Log("Hotkey POS1 registration FAILED");
+    else
+        Log("Hotkey POS1 registered OK");
     if (!RegisterHotKey(NULL, HOTKEY_ID_OVERLAY + 2, 0, VK_INSERT))
-        printf("[!] Hotkey INSERT registration failed\n");
+        Log("Hotkey INSERT registration FAILED");
+    else
+        Log("Hotkey INSERT registered OK");
     printf("[+] Hotkeys registered: SHIFT+P / HOME / POS1 / INSERT toggle overlay\n");
 
     HINSTANCE hInst = GetModuleHandle(NULL);
@@ -435,6 +461,7 @@ int main(void) {
             }
             if (msg.message == WM_HOTKEY) {
                 if (msg.wParam == HOTKEY_ID_OVERLAY || msg.wParam == HOTKEY_ID_OVERLAY + 1 || msg.wParam == HOTKEY_ID_OVERLAY + 2 || msg.wParam == HOTKEY_ID_OVERLAY + 3) {
+                    Log("WM_HOTKEY received, toggling overlay (wParam=%lu)", (unsigned long)msg.wParam);
                     if (g_overlayWnd) {
                         g_overlayVisible = !g_overlayVisible;
                         ShowWindow(g_overlayWnd, g_overlayVisible ? SW_SHOW : SW_HIDE);
