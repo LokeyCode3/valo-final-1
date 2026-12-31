@@ -2,6 +2,7 @@
 #define SHIELD_H
 
 #include <windows.h>
+#include <winioctl.h>
 
 // Device naming -------------------------------------------------------------
 #define SHIELD_DEVICE_NAME  L"\\Device\\ValorantShield"

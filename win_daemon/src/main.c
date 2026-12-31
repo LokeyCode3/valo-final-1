@@ -37,6 +37,7 @@ static BOOL g_clientConnected = FALSE;
 static BOOL g_overlayVisible = FALSE;
 static HWND g_overlayWnd = NULL;
 static HHOOK g_llHook = NULL;
+static BOOL g_shiftDown = FALSE;
 static BOOL g_valoRunning = FALSE;
 static DWORD g_valoPid = 0;
 
@@ -384,17 +385,32 @@ static void ToggleOverlay(void) {
 }
 
 static LRESULT CALLBACK LLKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
-    if (nCode >= 0 && wParam == WM_KEYDOWN) {
+    if (nCode >= 0) {
         KBDLLHOOKSTRUCT* k = (KBDLLHOOKSTRUCT*)lParam;
-        BOOL shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-        Log("KEYDOWN vk=%lu scan=%lu shift=%d", (unsigned long)k->vkCode, (unsigned long)k->scanCode, shift);
-        if (k->vkCode == 'P' && shift) { ToggleOverlay(); return 1; }
-        if (k->vkCode == VK_HOME || k->vkCode == VK_INSERT || k->vkCode == VK_PRIOR) { ToggleOverlay(); return 1; }
-        if (k->vkCode == VK_ESCAPE && g_overlayVisible) {
-            ShowWindow(g_overlayWnd, SW_HIDE);
-            g_overlayVisible = FALSE;
-            Log("Overlay hidden (ESC)");
-            return 1;
+        // Track Shift state from the hook itself: GetAsyncKeyState(VK_SHIFT)
+        // returns 0 in-game (Vanguard/elevated context), so Shift+P never fired.
+        if (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN) {
+            if (k->vkCode == VK_LSHIFT || k->vkCode == VK_RSHIFT) {
+                g_shiftDown = TRUE;
+                return CallNextHookEx(g_llHook, nCode, wParam, lParam);
+            }
+        } else if (wParam == WM_KEYUP || wParam == WM_SYSKEYUP) {
+            if (k->vkCode == VK_LSHIFT || k->vkCode == VK_RSHIFT) {
+                g_shiftDown = FALSE;
+                return CallNextHookEx(g_llHook, nCode, wParam, lParam);
+            }
+        }
+        if (wParam == WM_KEYDOWN) {
+            BOOL shift = g_shiftDown;
+            Log("KEYDOWN vk=%lu scan=%lu shift=%d", (unsigned long)k->vkCode, (unsigned long)k->scanCode, shift);
+            if (k->vkCode == 'P' && shift) { ToggleOverlay(); return 1; }
+            if (k->vkCode == VK_HOME || k->vkCode == VK_INSERT || k->vkCode == VK_PRIOR) { ToggleOverlay(); return 1; }
+            if (k->vkCode == VK_ESCAPE && g_overlayVisible) {
+                ShowWindow(g_overlayWnd, SW_HIDE);
+                g_overlayVisible = FALSE;
+                Log("Overlay hidden (ESC)");
+                return 1;
+            }
         }
     }
     return CallNextHookEx(g_llHook, nCode, wParam, lParam);

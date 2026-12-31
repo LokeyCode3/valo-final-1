@@ -19,7 +19,7 @@ all: build
 build:
 	@echo "Building Valorant Stealth Daemon for Windows..."
 	@if not exist build mkdir build
-	@cl $(CFLAGS) /Fe:build/ValorantDaemon.exe src/main.c shield/shield_loader.c /link $(LIBS)
+	@cl $(CFLAGS) /Fe:build/ValorantDaemon.exe src/main.c /link $(LIBS)
 	@echo "Build complete. Run: build\ValorantDaemon.exe"
 
 # --- Shield Mode kernel driver ---------------------------------------------
