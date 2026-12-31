@@ -136,7 +136,6 @@ static void InitEncryption(void) {
 static int AesEncrypt(const BYTE* plain, DWORD plainLen, BYTE* out, DWORD* outLen) {
     BCRYPT_ALG_HANDLE hAlg = NULL;
     BCRYPT_KEY_HANDLE hKey = NULL;
-    BCRYPT_AUTH_MODE_CHAIN_INFO_T authInfo;
     NTSTATUS st;
     DWORD blockLen = 16;
     int result = 0;
@@ -163,7 +162,6 @@ static int AesEncrypt(const BYTE* plain, DWORD plainLen, BYTE* out, DWORD* outLe
 cleanup:
     if (hKey) BCryptDestroyKey(hKey);
     if (hAlg) BCryptCloseAlgorithmProvider(hAlg, 0);
-    (void)authInfo;
     return result;
 }
 
