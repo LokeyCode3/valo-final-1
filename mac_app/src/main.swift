@@ -442,6 +442,8 @@ class MainViewController: NSViewController {
     private var espStylePopup: NSPopUpButton!
     private var espColorPopup: NSPopUpButton!
     private var espPreview: ESPPreviewView!
+    private var hostField: NSTextField!
+    private var portField: NSTextField!
 
     init(appState: AppState) {
         self.appState = appState
@@ -510,7 +512,7 @@ class MainViewController: NSViewController {
         hostLabel.frame = NSRect(x: 15, y: 42, width: 70, height: 16)
         connPanel.addSubview(hostLabel)
 
-        let hostField = NSTextField(string: "127.0.0.1")
+        hostField = NSTextField(string: "127.0.0.1")
         hostField.frame = NSRect(x: 15, y: 14, width: 150, height: 24)
         hostField.font = NSFont.systemFont(ofSize: 11)
         hostField.wantsLayer = true
@@ -523,7 +525,7 @@ class MainViewController: NSViewController {
         portLabel.frame = NSRect(x: 175, y: 42, width: 40, height: 16)
         connPanel.addSubview(portLabel)
 
-        let portField = NSTextField(string: "5000")
+        portField = NSTextField(string: "5000")
         portField.frame = NSRect(x: 175, y: 14, width: 60, height: 24)
         portField.font = NSFont.systemFont(ofSize: 11)
         portField.wantsLayer = true
@@ -695,7 +697,20 @@ class MainViewController: NSViewController {
 
     // MARK: - Actions
     @objc func connectTapped() {
-        appState.connect()
+        let host = hostField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let portStr = portField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !host.isEmpty else {
+            statusLabel.stringValue = "Enter a daemon IP first"
+            return
+        }
+        guard let port = UInt16(portStr), port > 0, port < 65535 else {
+            statusLabel.stringValue = "Invalid port: \(portStr)"
+            return
+        }
+
+        statusLabel.stringValue = "Connecting to \(host):\(port)..."
+        appState.connect(host: host, port: port)
     }
 
     @objc func disconnectTapped() {
