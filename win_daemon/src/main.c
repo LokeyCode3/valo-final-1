@@ -403,12 +403,14 @@ int main(void) {
     RefreshValorantStatus();
     printf("[i] Valorant: %s\n", g_valoRunning ? "running" : "not running yet");
 
-    // Hotkeys: Home and Pos1 (VK_PRIOR)
+    // Hotkeys: Home, Pos1 (PageUp) and Insert as fallback
     if (!RegisterHotKey(NULL, HOTKEY_ID_OVERLAY, 0, VK_HOME))
         printf("[!] Hotkey HOME registration failed\n");
     if (!RegisterHotKey(NULL, HOTKEY_ID_OVERLAY + 1, 0, VK_PRIOR))
         printf("[!] Hotkey POS1 registration failed\n");
-    printf("[+] Hotkeys registered: HOME / POS1 toggle overlay\n");
+    if (!RegisterHotKey(NULL, HOTKEY_ID_OVERLAY + 2, 0, VK_INSERT))
+        printf("[!] Hotkey INSERT registration failed\n");
+    printf("[+] Hotkeys registered: HOME / POS1 / INSERT toggle overlay\n");
 
     HINSTANCE hInst = GetModuleHandle(NULL);
     g_overlayWnd = CreateOverlay(hInst);
@@ -430,7 +432,7 @@ int main(void) {
                 // WM_HOTKEY wParam is the hotkey id
             }
             if (msg.message == WM_HOTKEY) {
-                if (msg.wParam == HOTKEY_ID_OVERLAY || msg.wParam == HOTKEY_ID_OVERLAY + 1) {
+                if (msg.wParam == HOTKEY_ID_OVERLAY || msg.wParam == HOTKEY_ID_OVERLAY + 1 || msg.wParam == HOTKEY_ID_OVERLAY + 2) {
                     if (g_overlayWnd) {
                         g_overlayVisible = !g_overlayVisible;
                         ShowWindow(g_overlayWnd, g_overlayVisible ? SW_SHOW : SW_HIDE);
@@ -454,6 +456,7 @@ int main(void) {
 done:
     UnregisterHotKey(NULL, HOTKEY_ID_OVERLAY);
     UnregisterHotKey(NULL, HOTKEY_ID_OVERLAY + 1);
+    UnregisterHotKey(NULL, HOTKEY_ID_OVERLAY + 2);
     if (g_client != INVALID_SOCKET) closesocket(g_client);
     if (g_server != INVALID_SOCKET) closesocket(g_server);
     WSACleanup();
