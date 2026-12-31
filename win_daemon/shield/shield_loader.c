@@ -140,8 +140,8 @@ int ShieldSelfTest(void) {
     memset(&stats, 0, sizeof(stats));
 
     if (!ShieldOpen()) {
-        printf("[shield] driver NOT loaded (\\\\.\\ValorantShield missing)\n");
-        printf("[shield] shield mode unavailable - staying in user-mode only\n");
+        printf("[shield] kernel driver not loaded (\\\\.\\ValorantShield missing); user-mode fallback is active\n");
+        printf("[shield] optional kernel shield unavailable - user-mode protection remains active\n");
         return 1;
     }
 

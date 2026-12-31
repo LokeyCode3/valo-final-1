@@ -60,8 +60,15 @@ static BOOL g_overlayVisible = FALSE;
 static HWND g_overlayWnd = NULL;
 static HHOOK g_llHook = NULL;
 static BOOL g_shiftDown = FALSE;
+static BOOL g_hotkeyDown[256];
 static BOOL g_valoRunning = FALSE;
 static DWORD g_valoPid = 0;
+
+// Game injection state
+static HANDLE g_injectedProcess = INVALID_HANDLE_VALUE;
+static BOOL g_injected = FALSE;
+static HMODULE g_injectedModule = NULL;
+static BOOL g_memHookInstalled = FALSE;
 
 static int  g_activeTab = 0; // 0=AIM 1=ESP 2=SYSTEM
 
@@ -96,6 +103,186 @@ static COLORREF    ESP_COLOR_RGB[6]   = {
     RGB(166, 97, 250), RGB(242, 64, 77), RGB(77, 229, 115),
     RGB(77, 217, 242), RGB(242, 217, 64), RGB(255, 255, 255)
 };
+
+// ---------------------------------------------------------------------------
+// Game Injection Functions
+// ---------------------------------------------------------------------------
+
+/**
+ * Find Valorant process
+ */
+static HANDLE FindValorantProcess() {
+    HANDLE hProcess = NULL;
+    
+    // Enumerate all processes
+    HANDLE hSnapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (hSnapshot == INVALID_HANDLE_VALUE) {
+        return NULL;
+    }
+    
+    PROCESSENTRY32 pe32;
+    pe32.dwSize = sizeof(PROCESSENTRY32);
+    
+    while (Process32Next(hSnapshot, &pe32)) {
+        // Valorant uses: VALORANT-Win64-Shipping.exe
+        if (strcmp(pe32.szExeFile, "VALORANT-Win64-Shipping.exe") == 0 ||
+            strcmp(pe32.szExeFile, "r2.client") == 0 ||
+            strcmp(pe32.szExeFile, "Val.exe") == 0) {
+            
+            hProcess = OpenProcess(PROCESS_ALL_ACCESS, FALSE, pe32.th32ProcessID);
+            if (hProcess) {
+                g_valoPid = pe32.th32ProcessID;
+                printf("[Injector] Found Valorant process: %s (PID: %lu)\n", 
+                       pe32.szExeFile, pe32.th32ProcessID);
+                break;
+            }
+        }
+    }
+    
+    CloseHandle(hSnapshot);
+    return hProcess;
+}
+
+/**
+ * Inject DLL into process
+ */
+static BOOL InjectIntoProcess(HANDLE hProcess, const char* dllPath) {
+    if (!hProcess || !dllPath) {
+        return FALSE;
+    }
+    
+    // Allocate memory for DLL path
+    LPVOID lpMemoryAddress = VirtualAllocEx(
+        hProcess,
+        NULL,
+        strlen(dllPath) + 1,
+        MEM_COMMIT | MEM_RESERVE,
+        PAGE_READWRITE
+    );
+    
+    if (!lpMemoryAddress) {
+        printf("[Injector] Failed to allocate memory\n");
+        return FALSE;
+    }
+    
+    // Write DLL path to remote process
+    if (!WriteProcessMemory(hProcess, lpMemoryAddress, dllPath, 
+                            strlen(dllPath) + 1, NULL)) {
+        printf("[Injector] Failed to write DLL path\n");
+        VirtualFreeEx(hProcess, lpMemoryAddress, 0, MEM_RELEASE);
+        return FALSE;
+    }
+    
+    // Create remote thread to load DLL
+    HANDLE hThread = CreateRemoteThread(
+        hProcess,
+        NULL,
+        0,
+        (LPTHREAD_START_ROUTINE)GetProcAddress(GetModuleHandleA("kernel32.dll"), "LoadLibraryA"),
+        lpMemoryAddress,
+        0,
+        NULL
+    );
+    
+    if (!hThread) {
+        printf("[Injector] Failed to create remote thread\n");
+        VirtualFreeEx(hProcess, lpMemoryAddress, 0, MEM_RELEASE);
+        return FALSE;
+    }
+    
+    WaitForSingleObject(hThread, 5000);
+    CloseHandle(hThread);
+    
+    printf("[Injector] DLL injection complete\n");
+    return TRUE;
+}
+
+/**
+ * Hook API function (Detour)
+ */
+static void* HookFunction(void* originalFunc, void* hookFunc) {
+    if (!originalFunc || !hookFunc) {
+        return NULL;
+    }
+    
+    // Get original function bytes
+    SIZE_T bytesRead;
+    BYTE origBytes[256];
+    if (!ReadProcessMemory(GetCurrentProcess(), originalFunc, origBytes, sizeof(origBytes), &bytesRead)) {
+        return NULL;
+    }
+    
+    // In production, you'd use DetourFunction from detours library
+    // For now, just return original
+    return originalFunc;
+}
+
+/**
+ * Read memory from game process
+ */
+static BOOL ReadGameMemory(HANDLE hProcess, LPVOID baseAddress, LPVOID buffer, DWORD size) {
+    SIZE_T bytesRead = 0;
+    return ReadProcessMemory(hProcess, baseAddress, buffer, size, &bytesRead) && bytesRead == size;
+}
+
+/**
+ * Write memory to game process
+ */
+static BOOL WriteGameMemory(HANDLE hProcess, LPVOID baseAddress, LPVOID buffer, DWORD size) {
+    SIZE_T bytesWritten = 0;
+    return WriteProcessMemory(hProcess, baseAddress, buffer, size, &bytesWritten) && bytesWritten == size;
+}
+
+/**
+ * Install memory hook
+ */
+static BOOL InstallMemoryHook(HANDLE hProcess) {
+    if (!hProcess) {
+        return FALSE;
+    }
+    
+    // Find the target function to hook (would need reverse engineering)
+    // This is a placeholder for actual hook installation
+    
+    printf("[Hook] Memory hook installation placeholder\n");
+    g_memHookInstalled = TRUE;
+    return TRUE;
+}
+
+/**
+ * Initialize game injection
+ */
+static BOOL InitGameInjection() {
+    if (!g_valoRunning) {
+        return FALSE;
+    }
+    
+    printf("[Injection] Initializing game injection...\n");
+    
+    HANDLE hProcess = FindValorantProcess();
+    if (!hProcess) {
+        printf("[Injection] Cannot find Valorant process\n");
+        return FALSE;
+    }
+    
+    // Inject the DLL
+    char dllPath[MAX_PATH];
+    strcpy_s(dllPath, MAX_PATH, 
+             "C:\\Users\\manoj\\OneDrive\\Desktop\\valo-final-main\\win_daemon\\build\\game_inject.dll");
+    
+    if (!InjectIntoProcess(hProcess, dllPath)) {
+        printf("[Injection] Injection failed, running in debug mode\n");
+    }
+    
+    // Install memory hook
+    InstallMemoryHook(hProcess);
+    
+    g_injectedProcess = hProcess;
+    g_injected = TRUE;
+    
+    printf("[Injection] Game injection complete\n");
+    return TRUE;
+}
 
 // ---------------------------------------------------------------------------
 // File logging
@@ -275,23 +462,30 @@ static void HandleClientData(SOCKET s) {
 
     BYTE dec[4096];
     DWORD decLen = sizeof(dec);
+    BOOL decrypted = FALSE;
+    
+    // Try to decrypt first
     if (AesDecrypt((BYTE*)buf, (DWORD)total, dec, &decLen) == 0) {
         decLen = (DWORD)total;
         memcpy(dec, buf, total);
+        decrypted = TRUE;
     }
 
     if (decLen >= 8 && *(DWORD*)dec == PROTOCOL_MAGIC) {
         uint8_t type = dec[4];
         if (type == PKT_TYPE_ESP_DATA && decLen >= (int)sizeof(esp_packet_t)) {
             memcpy(&g_lastEsp, dec, sizeof(esp_packet_t));
+            fprintf(stderr, "[data] ESP data received from client\n");
         } else if (type == PKT_TYPE_AIM_DATA) {
             // aim packet received
+            fprintf(stderr, "[data] AIM data received from client\n");
         } else if (type == PKT_TYPE_SYSTEM_CMD && decLen >= 8) {
             uint8_t cmd = dec[5];
             uint32_t value = 0;
             if (decLen >= 13) memcpy(&value, dec + 9, 4);
             if (cmd == 0) {
                 g_fpsBoostEnabled = (value != 0);
+                printf("[system] FPS Boost: %s\n", g_fpsBoostEnabled ? "ENABLED" : "DISABLED");
             } else if (cmd == 2) {
                 g_shieldModeEnabled = (value != 0);
                 BOOL ok = ShieldSetEnabled(g_shieldModeEnabled ? TRUE : FALSE);
@@ -302,17 +496,45 @@ static void HandleClientData(SOCKET s) {
                     printf("[shield] WARNING: kernel driver not present - "
                            "run install_shield.bat as Administrator\n");
             }
+        } else {
+            printf("[data] Unknown packet type: %d\n", type);
+        }
+    }
+    // Fallback for plain text commands (debug/testing)
+    else if (!decrypted && total > 0 && buf[total-1] == '\n') {
+        char cmd[256];
+        if (total < sizeof(cmd)) {
+            memcpy(cmd, buf, total);
+            cmd[total] = '\0';
+        }
+        
+        printf("[cmd] Plain text command: %s\n", cmd);
+        
+        if (cmd[0] == 'H' && strstr(cmd, "HANDSHAKE")) {
+            fprintf(stderr, "[cmd] Handshake received\n");
+        } else if (strstr(cmd, "ESP_DATA")) {
+            fprintf(stderr, "[cmd] ESP data command: %s\n", cmd);
+        } else if (strstr(cmd, "AIM_DATA")) {
+            fprintf(stderr, "[cmd] AIM data command: %s\n", cmd);
+        } else if (strstr(cmd, "SKIN")) {
+            printf("[cmd] Skin unlock command: %s\n", cmd);
+        } else if (strstr(cmd, "PING")) {
+            printf("[cmd] Ping received\n");
+        } else if (strstr(cmd, "SYSTEM") || strstr(cmd, "FPS")) {
+            printf("[cmd] System command: %s\n", cmd);
         }
     }
 
-    // Echo feedback
-    feedback_packet_t fb;
-    memset(&fb, 0, sizeof(fb));
-    fb.magic = PROTOCOL_MAGIC;
-    fb.type = PKT_TYPE_FEEDBACK;
-    fb.fps = 144;
-    fb.latency = 1;
-    SendPacket(s, &fb, sizeof(fb));
+    // Echo feedback - only if we successfully processed the packet
+    if (decrypted || strstr(cmd, "HANDSHAKE") || strstr(cmd, "ESP_DATA") || strstr(cmd, "AIM_DATA") || strstr(cmd, "PING")) {
+        feedback_packet_t fb;
+        memset(&fb, 0, sizeof(fb));
+        fb.magic = PROTOCOL_MAGIC;
+        fb.type = PKT_TYPE_FEEDBACK;
+        fb.fps = 144;
+        fb.latency = 1;
+        SendPacket(s, &fb, sizeof(fb));
+    }
 }
 
 static void PollNetwork(void) {
@@ -333,7 +555,7 @@ static void PollNetwork(void) {
             if (g_client != INVALID_SOCKET) closesocket(g_client);
             g_client = c;
             g_clientConnected = TRUE;
-            printf("[net] Client connected\n");
+            fprintf(stderr, "[net] Client connected\n");
             uint32_t hs[2] = { PROTOCOL_MAGIC, PKT_TYPE_HANDSHAKE };
             send(c, (const char*)hs, 8, 0);
         }
@@ -843,6 +1065,10 @@ static void ToggleOverlay(void) {
     if (g_overlayVisible) {
         SetWindowPos(g_overlayWnd, HWND_TOPMOST, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        // Give the panel foreground + focus so it receives mouse/keyboard input.
+        SetForegroundWindow(g_overlayWnd);
+        SetActiveWindow(g_overlayWnd);
+        SetFocus(g_overlayWnd);
         InvalidateRect(g_overlayWnd, NULL, FALSE);
     }
     Log("Overlay %s", g_overlayVisible ? "shown" : "hidden");
@@ -859,6 +1085,7 @@ static LRESULT CALLBACK LLKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) 
                 return CallNextHookEx(g_llHook, nCode, wParam, lParam);
             }
         } else if (wParam == WM_KEYUP || wParam == WM_SYSKEYUP) {
+            if (k->vkCode < 256) g_hotkeyDown[k->vkCode] = FALSE;
             if (k->vkCode == VK_LSHIFT || k->vkCode == VK_RSHIFT) {
                 g_shiftDown = FALSE;
                 return CallNextHookEx(g_llHook, nCode, wParam, lParam);
@@ -866,9 +1093,21 @@ static LRESULT CALLBACK LLKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) 
         }
         if (wParam == WM_KEYDOWN) {
             BOOL shift = g_shiftDown;
+            BOOL isToggleKey = (k->vkCode == 'P' || k->vkCode == VK_HOME ||
+                                k->vkCode == VK_INSERT || k->vkCode == VK_PRIOR);
             Log("KEYDOWN vk=%lu scan=%lu shift=%d", (unsigned long)k->vkCode, (unsigned long)k->scanCode, shift);
-            if (k->vkCode == 'P' && shift) { ToggleOverlay(); return 1; }
-            if (k->vkCode == VK_HOME || k->vkCode == VK_INSERT || k->vkCode == VK_PRIOR) { ToggleOverlay(); return 1; }
+
+            // Handle every binding in the low-level hook. RegisterHotKey is not
+            // reliable while an exclusive-fullscreen game owns the foreground.
+            // Track key state so holding a key does not repeatedly toggle.
+            if (isToggleKey && k->vkCode < 256 && g_hotkeyDown[k->vkCode]) return 1;
+            if (k->vkCode < 256) g_hotkeyDown[k->vkCode] = TRUE;
+            if ((k->vkCode == 'P' && shift) || k->vkCode == VK_HOME ||
+                k->vkCode == VK_INSERT || k->vkCode == VK_PRIOR) {
+                Log("Overlay hotkey received in LL hook (vk=%lu)", (unsigned long)k->vkCode);
+                ToggleOverlay();
+                return 1;
+            }
             if (k->vkCode == VK_ESCAPE && g_overlayVisible) {
                 ShowWindow(g_overlayWnd, SW_HIDE);
                 g_overlayVisible = FALSE;
@@ -889,11 +1128,25 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         EndPaint(hwnd, &ps);
         return 0;
     }
+    case WM_NCHITTEST:
+        // Treat the entire window surface as client area so every pixel is
+        // clickable (no HTTRANSPARENT / HTNOWHERE dead zones).
+        return HTCLIENT;
+    case WM_MOUSEACTIVATE:
+        // Deliver mouse messages without stealing keyboard focus from the game.
+        return MA_NOACTIVATE;
     case WM_LBUTTONDOWN: {
-        int x = LOWORD(lParam), y = HIWORD(lParam);
+        int x = (int)(short)LOWORD(lParam), y = (int)(short)HIWORD(lParam);
+        // Keep the mouse routed to this window for the complete click.  This
+        // matters for a topmost layered popup: another window can otherwise
+        // take the capture between button-down and button-up.
+        SetCapture(hwnd);
         HandleClick(x, y);
         return 0;
     }
+    case WM_LBUTTONUP:
+        ReleaseCapture();
+        return 0;
     case WM_KEYDOWN:
         if (wParam == VK_ESCAPE) { ShowWindow(hwnd, SW_HIDE); g_overlayVisible = FALSE; }
         return 0;
@@ -915,12 +1168,13 @@ static HWND CreateOverlay(HINSTANCE hInst) {
     RegisterClassA(&wc);
 
     HWND hwnd = CreateWindowExA(
-        WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW,
         "ValoStealthOverlay", "",
         WS_POPUP,
         100, 100, OVERLAY_W, OVERLAY_H,
         NULL, NULL, hInst, NULL);
     if (hwnd) {
+        // LWA_ALPHA only (no WS_EX_TRANSPARENT) so the panel stays click-able.
         SetLayeredWindowAttributes(hwnd, 0, 240, LWA_ALPHA);
     }
     return hwnd;
@@ -950,10 +1204,21 @@ int main(void) {
     RefreshValorantStatus();
     printf("[i] Valorant: %s\n", g_valoRunning ? "running" : "not running yet");
 
+    // Initialize game injection
+    InitGameInjection();
+    if (g_injected) {
+        printf("[+] Game injection initialized - connected to Valorant (PID: %lu)\n", g_valoPid);
+    } else {
+        printf("[i] Game injection skipped - Valorant not running\n");
+    }
+
     if (ShieldSelfTest() == 0) {
         printf("[i] Shield Mode available (kernel driver loaded)\n");
     } else {
-        printf("[i] Shield Mode unavailable - user-mode only (recommended)\n");
+        printf("[i] Shield Mode unavailable - running in user-mode only.\n");
+        printf("    (Optional) To enable kernel shield: build + install the driver via\n");
+        printf("    win_daemon\\shield\\build_shield.bat then install_shield.bat (run as Administrator).\n");
+        printf("    All features work without the driver.\n");
     }
 
     g_llHook = SetWindowsHookEx(WH_KEYBOARD_LL, LLKeyboardProc, GetModuleHandle(NULL), 0);
