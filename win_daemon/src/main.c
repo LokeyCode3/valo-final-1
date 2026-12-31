@@ -34,6 +34,7 @@ static SOCKET g_client = INVALID_SOCKET;
 static BOOL g_clientConnected = FALSE;
 static BOOL g_overlayVisible = FALSE;
 static HWND g_overlayWnd = NULL;
+static HHOOK g_llHook = NULL;
 static BOOL g_valoRunning = FALSE;
 static DWORD g_valoPid = 0;
 
@@ -346,6 +347,33 @@ static void DrawOverlay(HWND hwnd, HDC hdc) {
     DeleteObject(f);
 }
 
+// ---------------------------------------------------------------------------
+// Overlay toggle + low-level keyboard hook (works system-wide, unlike
+// RegisterHotKey which can be blocked by elevated games / keyboard drivers)
+// ---------------------------------------------------------------------------
+static void ToggleOverlay(void) {
+    if (!g_overlayWnd) return;
+    g_overlayVisible = !g_overlayVisible;
+    ShowWindow(g_overlayWnd, g_overlayVisible ? SW_SHOW : SW_HIDE);
+    if (g_overlayVisible) {
+        SetWindowPos(g_overlayWnd, HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        InvalidateRect(g_overlayWnd, NULL, FALSE);
+    }
+    Log("Overlay %s", g_overlayVisible ? "shown" : "hidden");
+}
+
+static LRESULT CALLBACK LLKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
+    if (nCode >= 0 && wParam == WM_KEYDOWN) {
+        KBDLLHOOKSTRUCT* k = (KBDLLHOOKSTRUCT*)lParam;
+        BOOL shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+        Log("KEYDOWN vk=%lu scan=%lu shift=%d", (unsigned long)k->vkCode, (unsigned long)k->scanCode, shift);
+        if (k->vkCode == 'P' && shift) { ToggleOverlay(); return 1; }
+        if (k->vkCode == VK_HOME || k->vkCode == VK_INSERT || k->vkCode == VK_PRIOR) { ToggleOverlay(); return 1; }
+    }
+    return CallNextHookEx(g_llHook, nCode, wParam, lParam);
+}
+
 static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_PAINT: {
@@ -421,24 +449,13 @@ int main(void) {
     RefreshValorantStatus();
     printf("[i] Valorant: %s\n", g_valoRunning ? "running" : "not running yet");
 
-    // Hotkeys: Shift+P (primary), Home, Pos1 (PageUp) and Insert as fallback
-    if (!RegisterHotKey(NULL, HOTKEY_ID_OVERLAY + 3, MOD_SHIFT, 'P'))
-        Log("Hotkey SHIFT+P registration FAILED (already taken by another app?)");
+    // Low-level keyboard hook: SHIFT+P (primary), HOME / POS1 / INSERT (fallback)
+    g_llHook = SetWindowsHookEx(WH_KEYBOARD_LL, LLKeyboardProc, GetModuleHandle(NULL), 0);
+    if (g_llHook)
+        Log("Low-level keyboard hook installed OK (SHIFT+P / HOME / POS1 / INSERT)");
     else
-        Log("Hotkey SHIFT+P registered OK");
-    if (!RegisterHotKey(NULL, HOTKEY_ID_OVERLAY, 0, VK_HOME))
-        Log("Hotkey HOME registration FAILED");
-    else
-        Log("Hotkey HOME registered OK");
-    if (!RegisterHotKey(NULL, HOTKEY_ID_OVERLAY + 1, 0, VK_PRIOR))
-        Log("Hotkey POS1 registration FAILED");
-    else
-        Log("Hotkey POS1 registered OK");
-    if (!RegisterHotKey(NULL, HOTKEY_ID_OVERLAY + 2, 0, VK_INSERT))
-        Log("Hotkey INSERT registration FAILED");
-    else
-        Log("Hotkey INSERT registered OK");
-    printf("[+] Hotkeys registered: SHIFT+P / HOME / POS1 / INSERT toggle overlay\n");
+        Log("Low-level keyboard hook installation FAILED (err=%lu)", (unsigned long)GetLastError());
+    printf("[+] Keyboard hook active: SHIFT+P / HOME / POS1 / INSERT toggle overlay\n");
 
     HINSTANCE hInst = GetModuleHandle(NULL);
     g_overlayWnd = CreateOverlay(hInst);
@@ -456,22 +473,10 @@ int main(void) {
                 if (g_overlayVisible && g_overlayWnd) InvalidateRect(g_overlayWnd, NULL, FALSE);
                 continue;
             }
-            if (msg.message == WM_HOTKEY && msg.wParam == HOTKEY_ID_OVERLAY + 0) {
-                // WM_HOTKEY wParam is the hotkey id
-            }
             if (msg.message == WM_HOTKEY) {
                 if (msg.wParam == HOTKEY_ID_OVERLAY || msg.wParam == HOTKEY_ID_OVERLAY + 1 || msg.wParam == HOTKEY_ID_OVERLAY + 2 || msg.wParam == HOTKEY_ID_OVERLAY + 3) {
-                    Log("WM_HOTKEY received, toggling overlay (wParam=%lu)", (unsigned long)msg.wParam);
-                    if (g_overlayWnd) {
-                        g_overlayVisible = !g_overlayVisible;
-                        ShowWindow(g_overlayWnd, g_overlayVisible ? SW_SHOW : SW_HIDE);
-                        if (g_overlayVisible) {
-                            SetWindowPos(g_overlayWnd, HWND_TOPMOST, 0, 0, 0, 0,
-                                         SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-                            InvalidateRect(g_overlayWnd, NULL, FALSE);
-                        }
-                        printf("[i] Overlay %s\n", g_overlayVisible ? "shown" : "hidden");
-                    }
+                    Log("WM_HOTKEY received (wParam=%lu)", (unsigned long)msg.wParam);
+                    ToggleOverlay();
                 }
             }
             if (msg.hwnd) {
@@ -483,6 +488,7 @@ int main(void) {
         Sleep(20);
     }
 done:
+    if (g_llHook) UnhookWindowsHookEx(g_llHook);
     UnregisterHotKey(NULL, HOTKEY_ID_OVERLAY);
     UnregisterHotKey(NULL, HOTKEY_ID_OVERLAY + 1);
     UnregisterHotKey(NULL, HOTKEY_ID_OVERLAY + 2);
