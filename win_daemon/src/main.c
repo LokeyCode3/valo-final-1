@@ -370,6 +370,12 @@ static LRESULT CALLBACK LLKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) 
         Log("KEYDOWN vk=%lu scan=%lu shift=%d", (unsigned long)k->vkCode, (unsigned long)k->scanCode, shift);
         if (k->vkCode == 'P' && shift) { ToggleOverlay(); return 1; }
         if (k->vkCode == VK_HOME || k->vkCode == VK_INSERT || k->vkCode == VK_PRIOR) { ToggleOverlay(); return 1; }
+        if (k->vkCode == VK_ESCAPE && g_overlayVisible) {
+            ShowWindow(g_overlayWnd, SW_HIDE);
+            g_overlayVisible = FALSE;
+            Log("Overlay hidden (ESC)");
+            return 1;
+        }
     }
     return CallNextHookEx(g_llHook, nCode, wParam, lParam);
 }
@@ -389,7 +395,22 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             int tab = (x - 8) / 82;
             if (tab >= 0 && tab < 4) {
                 g_activeTab = tab;
+                Log("Overlay tab switched to %s", TAB_NAMES[g_activeTab]);
                 InvalidateRect(hwnd, NULL, FALSE);
+            }
+            return 0;
+        }
+        // Checkbox rows display the active tab's feature state; clicking toggles it
+        for (int i = 0; i < 2; i++) {
+            int rowY = 120 + i * 44;
+            if (y >= rowY && y <= rowY + 18 && x >= 10 && x <= 320) {
+                if (g_activeTab == 0) g_espEnabled = !g_espEnabled;
+                else if (g_activeTab == 1) g_aimEnabled = !g_aimEnabled;
+                else if (g_activeTab == 2) g_skinUnlockEnabled = !g_skinUnlockEnabled;
+                else if (g_activeTab == 3) g_fpsBoostEnabled = !g_fpsBoostEnabled;
+                Log("Overlay checkbox toggled: tab=%s row=%d", TAB_NAMES[g_activeTab], i);
+                InvalidateRect(hwnd, NULL, FALSE);
+                return 0;
             }
         }
         return 0;
@@ -415,7 +436,7 @@ static HWND CreateOverlay(HINSTANCE hInst) {
     RegisterClassA(&wc);
 
     HWND hwnd = CreateWindowExA(
-        WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
+        WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         "ValoStealthOverlay", "",
         WS_POPUP,
         100, 100, OVERLAY_W, OVERLAY_H,
