@@ -1,0 +1,44 @@
+{
+    "version": "1.0.0",
+    "protocol": {
+        "magic": 0x56414C4F,
+        "version": 1
+    },
+    "encryption": {
+        "algorithm": "AES-256-CBC",
+        "key": "ValorantStealth2026SecretKey!",
+        "iv": "SecureIV1234567890"
+    },
+    "network": {
+        "port": 5000,
+        "protocol": "TCP",
+        "encryption": true
+    },
+    "esp": {
+        "enabled": true,
+        "opacity": 0.8,
+        "healthBars": true,
+        "names": true
+    },
+    "aim": {
+        "enabled": false,
+        "headshotPercent": 85.0,
+        "smoothingFactor": 0.15,
+        "aimStrength": 0.7
+    },
+    "skins": {
+        "enabled": false,
+        "unlockAll": false
+    },
+    "system": {
+        "fpsBoost": false,
+        "pollingRate": 1000,
+        "accelerationOff": true,
+        "shieldMode": false
+    },
+    "stealth": {
+        "genericDllName": "System.dll",
+        "processAlias": "svchost.exe",
+        "cleanUnload": true
+    }
+}

@@ -1,0 +1,37 @@
+# Build artifacts
+build/
+mac_app/build/
+win_daemon/build/
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Editor
+*.sublime-project
+*.sublime-workspace
+
+# Logs
+*.log
+*.txt
+
+# Temporary files
+*.tmp
+*.temp
+
+# Distribution (keep these)
+dist/
