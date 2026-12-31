@@ -322,7 +322,7 @@ static void DrawOverlay(HWND hwnd, HDC hdc) {
     }
 
     SetTextColor(hdc, RGB(140, 140, 150));
-    TextOutA(hdc, 10, OVERLAY_H - 24, "HOME/POS1: toggle   ESC: close   Click tab: switch", 47);
+    TextOutA(hdc, 10, OVERLAY_H - 24, "SHIFT+P: toggle   ESC: close   Click tab: switch", 47);
 
     SelectObject(hdc, old);
     DeleteObject(f);
@@ -403,21 +403,23 @@ int main(void) {
     RefreshValorantStatus();
     printf("[i] Valorant: %s\n", g_valoRunning ? "running" : "not running yet");
 
-    // Hotkeys: Home, Pos1 (PageUp) and Insert as fallback
+    // Hotkeys: Shift+P (primary), Home, Pos1 (PageUp) and Insert as fallback
+    if (!RegisterHotKey(NULL, HOTKEY_ID_OVERLAY + 3, MOD_SHIFT, 'P'))
+        printf("[!] Hotkey SHIFT+P registration failed\n");
     if (!RegisterHotKey(NULL, HOTKEY_ID_OVERLAY, 0, VK_HOME))
         printf("[!] Hotkey HOME registration failed\n");
     if (!RegisterHotKey(NULL, HOTKEY_ID_OVERLAY + 1, 0, VK_PRIOR))
         printf("[!] Hotkey POS1 registration failed\n");
     if (!RegisterHotKey(NULL, HOTKEY_ID_OVERLAY + 2, 0, VK_INSERT))
         printf("[!] Hotkey INSERT registration failed\n");
-    printf("[+] Hotkeys registered: HOME / POS1 / INSERT toggle overlay\n");
+    printf("[+] Hotkeys registered: SHIFT+P / HOME / POS1 / INSERT toggle overlay\n");
 
     HINSTANCE hInst = GetModuleHandle(NULL);
     g_overlayWnd = CreateOverlay(hInst);
 
     SetTimer(NULL, TIMER_STATUS, 1000, NULL);
 
-    printf("[+] Daemon running. Press HOME in-game to toggle the overlay.\n");
+    printf("[+] Daemon running. Press SHIFT+P in-game to toggle the overlay.\n");
     printf("[i] Waiting for Valorant / Mac app connection...\n\n");
 
     while (1) {
@@ -432,7 +434,7 @@ int main(void) {
                 // WM_HOTKEY wParam is the hotkey id
             }
             if (msg.message == WM_HOTKEY) {
-                if (msg.wParam == HOTKEY_ID_OVERLAY || msg.wParam == HOTKEY_ID_OVERLAY + 1 || msg.wParam == HOTKEY_ID_OVERLAY + 2) {
+                if (msg.wParam == HOTKEY_ID_OVERLAY || msg.wParam == HOTKEY_ID_OVERLAY + 1 || msg.wParam == HOTKEY_ID_OVERLAY + 2 || msg.wParam == HOTKEY_ID_OVERLAY + 3) {
                     if (g_overlayWnd) {
                         g_overlayVisible = !g_overlayVisible;
                         ShowWindow(g_overlayWnd, g_overlayVisible ? SW_SHOW : SW_HIDE);
@@ -457,6 +459,7 @@ done:
     UnregisterHotKey(NULL, HOTKEY_ID_OVERLAY);
     UnregisterHotKey(NULL, HOTKEY_ID_OVERLAY + 1);
     UnregisterHotKey(NULL, HOTKEY_ID_OVERLAY + 2);
+    UnregisterHotKey(NULL, HOTKEY_ID_OVERLAY + 3);
     if (g_client != INVALID_SOCKET) closesocket(g_client);
     if (g_server != INVALID_SOCKET) closesocket(g_server);
     WSACleanup();
