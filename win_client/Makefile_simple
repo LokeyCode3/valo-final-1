@@ -1,0 +1,27 @@
+# Valorant Simple Client Makefile for Windows (MinGW/MSYS2)
+
+CC = gcc
+CFLAGS = -Wall -O2
+LDFLAGS = -lws2_32 -lbcrypt
+
+TARGET = simple_client.exe
+SRC = simple_client.c
+OBJ = $(SRC:.c=.o)
+
+.PHONY: all clean build
+
+all: build
+
+build: $(TARGET)
+
+$(TARGET): $(OBJ)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
+
+%.o: %.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
+clean:
+	rm -f $(OBJ) $(TARGET)
+
+# Build with MinGW: make build
+# Run with: ./simple_client.exe
