@@ -13,10 +13,8 @@ OPENSSL_PATH = /usr/local/opt/openssl@1.1
 all: build
 
 build:
-	@echo "Building Valorant Stealth Cheat for macOS..."
-	@mkdir -p build
-	@echo "Swift version: $(shell swiftc --version 2>&1 | head -1)"
-	@echo "Build complete. Run: ./build/ValorantStealthCheat"
+	@chmod +x build_app.sh
+	@./build_app.sh
 
 clean:
 	@echo "Cleaning build artifacts..."
@@ -31,7 +29,8 @@ install: build
 
 run: build
 	@echo "Running Valorant Stealth Cheat..."
-	@open -a "ValorantStealthCheat.app"
+	@pkill -f ValorantStealthCheat 2>/dev/null || true
+	@open build/ValorantStealthCheat.app
 
 # Dependencies
 deps:
