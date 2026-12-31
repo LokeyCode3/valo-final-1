@@ -2,6 +2,8 @@
 build/
 mac_app/build/
 win_daemon/build/
+__pycache__/
+*.pyc
 *.obj
 *.exp
 *.ilk
