@@ -14,6 +14,8 @@
 #include <stdarg.h>
 
 #include "../../shared/protocol.h"
+#include "../shield/shield.h"
+#include "../shield/shield_loader.c"
 
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "bcrypt.lib")
@@ -42,6 +44,7 @@ static BOOL g_espEnabled = TRUE;
 static BOOL g_aimEnabled = FALSE;
 static BOOL g_skinUnlockEnabled = FALSE;
 static BOOL g_fpsBoostEnabled = FALSE;
+static BOOL g_shieldModeEnabled = FALSE;
 static int  g_activeTab = 0; // 0=ESP 1=Aim 2=Skin 3=System
 
 static BYTE g_aesKey[32] = {0};
@@ -225,7 +228,24 @@ static void HandleClientData(SOCKET s) {
                 // aim packet received
             } else if (type == PKT_TYPE_SYSTEM_CMD && decLen >= 8) {
                 uint8_t cmd = dec[5];
-                if (cmd == 0) g_fpsBoostEnabled = (dec[9] != 0);
+                uint32_t value = 0;
+                if (decLen >= 13) {
+                    memcpy(&value, dec + 9, 4);
+                }
+                if (cmd == 0) {
+                    g_fpsBoostEnabled = (value != 0);
+                } else if (cmd == 2) {
+                    // Shield Mode toggle -> drive the kernel driver.
+                    g_shieldModeEnabled = (value != 0);
+                    BOOL ok = ShieldSetEnabled(g_shieldModeEnabled ? TRUE : FALSE);
+                    printf("[shield] %s (driver %s)\n",
+                           g_shieldModeEnabled ? "ENABLED" : "DISABLED",
+                           ok ? "responded" : "NOT loaded");
+                    if (!ok) {
+                        printf("[shield] WARNING: kernel driver not present - "
+                               "run install_shield.bat as Administrator\n");
+                    }
+                }
             }
             // Echo feedback
             feedback_packet_t fb;
@@ -470,6 +490,14 @@ int main(void) {
     RefreshValorantStatus();
     printf("[i] Valorant: %s\n", g_valoRunning ? "running" : "not running yet");
 
+    // Probe for the Shield Mode kernel driver. If it is absent the daemon
+    // stays in user-mode only, which is the recommended stealth default.
+    if (ShieldSelfTest() == 0) {
+        printf("[i] Shield Mode available (kernel driver loaded)\n");
+    } else {
+        printf("[i] Shield Mode unavailable - user-mode only (recommended)\n");
+    }
+
     // Low-level keyboard hook: SHIFT+P (primary), HOME / POS1 / INSERT (fallback)
     g_llHook = SetWindowsHookEx(WH_KEYBOARD_LL, LLKeyboardProc, GetModuleHandle(NULL), 0);
     if (g_llHook)
@@ -514,6 +542,10 @@ done:
     UnregisterHotKey(NULL, HOTKEY_ID_OVERLAY + 1);
     UnregisterHotKey(NULL, HOTKEY_ID_OVERLAY + 2);
     UnregisterHotKey(NULL, HOTKEY_ID_OVERLAY + 3);
+    if (g_shieldModeEnabled) {
+        ShieldSetEnabled(FALSE);
+    }
+    ShieldCloseHandle();
     if (g_client != INVALID_SOCKET) closesocket(g_client);
     if (g_server != INVALID_SOCKET) closesocket(g_server);
     WSACleanup();

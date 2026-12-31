@@ -235,6 +235,10 @@ class AppState: ObservableObject {
         shieldModeEnabled.toggle()
         sendSystemCommand(command: .shieldToggle, value: shieldModeEnabled ? 1 : 0)
     }
+
+    func toggleMouseConfig() {
+        sendSystemCommand(command: .mouseConfig, value: accelerationOff ? 1 : 0)
+    }
 }
 
 // MARK: - Protocol Types
@@ -249,10 +253,11 @@ enum PacketType: Int, Codable {
 }
 
 enum SystemCommand: Int, Codable {
-    case fpsBoost = 1
-    case pollingRate = 2
-    case acceleration = 3
-    case shieldToggle = 4
+    // Values must match shared/protocol.h and the Windows daemon:
+    //   0 = FPS Boost, 1 = Mouse Config, 2 = Shield Toggle
+    case fpsBoost = 0
+    case mouseConfig = 1
+    case shieldToggle = 2
 }
 
 struct HandshakePacket: Codable {
